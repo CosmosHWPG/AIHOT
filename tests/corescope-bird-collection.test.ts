@@ -12,6 +12,11 @@ import { collectSource, adaptIntervals, scheduleDueSources } from "@aihot/backen
 import { extractArticleBody } from "@aihot/backend/content/extract";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { birdCredentialFingerprint } from "@aihot/backend/providers/bird-runtime";
+import { registerSourceJobs } from "@aihot/backend/jobs/sources";
+import { enqueue, QUEUES } from "@aihot/backend/jobs/queue";
+import { scheduleBirdSource } from "@aihot/backend/sources/collect";
+import { updateSource } from "@aihot/backend/admin/sources";
+import type { PgBoss } from "pg-boss";
 
 const T = tag();
 const handle = `bd${T.slice(-10)}`;
@@ -154,6 +159,24 @@ test("a failed Bird material write rolls back queue, cursor and receipt acknowle
   }
 });
 
+test("an in-flight Bird page cannot overwrite a newly reviewed head interval or next due date", async () => {
+  const t = raw(); fixture({ timeline: { tweets: [t], nextCursor: null }, hold: true });
+  const running = collectSource(sourceId);
+  const next = new Date(Date.now() + 60_000);
+  try {
+    await pollFor(() => existsSync(startedFile), "Bird fixture to start");
+    const [s] = await sql`SELECT updated_at FROM sources WHERE id=${sourceId}`;
+    await updateSource(sourceId, { version: s!.updated_at.toISOString(), patch: { interval_minutes: 180 }, reason: "Review head cadence" },
+      "admin:fixture", { nextFetchAt: next });
+  } finally { writeFileSync(releaseFile, "release"); }
+  const result = await running;
+  assert.equal(result.status, "skipped");
+  const [s] = await sql`SELECT interval_minutes,next_fetch_at,cursor FROM sources WHERE id=${sourceId}`;
+  assert.equal(s!.interval_minutes, 180); assert.equal(s!.next_fetch_at.toISOString(), next.toISOString());
+  assert.equal(s!.cursor, null);
+  assert.equal((await sql`SELECT status FROM receipts WHERE service='bird' AND subject=${`source:${sourceId}`}`)[0]!.status, "received");
+});
+
 test("metadata-only Article follows Bird read, confirms body and receipt without a paid fallback", async () => {
   const t = raw();
   fixture({ timeline: { tweets: [{ ...t, text: "Article preview", article: { title: "Confirmed article", previewText: "Preview only" } }], nextCursor: null },
@@ -288,5 +311,86 @@ test("disabled Bird numeric budget does not bypass profile cooldown, lease or au
   } finally {
     await sql`UPDATE bird_profile_gate SET cooldown_until=NULL,lease_until=NULL,verified_at=now() WHERE profile=${profile}`;
     await sql`UPDATE budgets SET enabled=true,per_minute=10000,per_hour=10000,per_day=10000 WHERE service='bird'`;
+  }
+});
+
+test("an overdue head is queued ahead of an older successful history reader", async () => {
+  const extra = `${sourceId}-head`;
+  const time = new Date().toISOString();
+  await sql`UPDATE sources SET cursor=${sql.json({ bird: { lastTopAt: time, backlog: [{ next: "history", since: time }] } })},
+    next_fetch_at=NULL,last_ok_at=now()-interval '1 day',interval_minutes=180 WHERE id=${sourceId}`;
+  await sql`INSERT INTO sources(id,name,kind,config,tier,enabled,interval_minutes,next_fetch_at,last_ok_at,cursor)
+    VALUES(${extra},'Overdue head','x_search',${sql.json(sourceConfig)},'T1',true,180,NULL,now(),
+      ${sql.json({ bird: { lastTopAt: new Date(Date.now()-4*3_600_000).toISOString(), backlog: [] } })})`;
+  try {
+    await scheduleBirdSource();
+    const jobs = await sql`SELECT data FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId' IN ${sql([sourceId,extra])}`;
+    assert.equal(jobs.length, 1); assert.equal(jobs[0]!.data.sourceId, extra);
+  } finally {
+    await sql`DELETE FROM pgboss.job WHERE name='sources.fetch' AND data->>'sourceId'=${extra}`;
+    await sql`UPDATE sources SET enabled=false WHERE id=${extra}`;
+  }
+});
+
+test("history readers with different head times advance by last successful read rather than oldest head", async () => {
+  const extra = `${sourceId}-history`;
+  const olderHead = new Date(Date.now()-2*3_600_000).toISOString();
+  const newerHead = new Date(Date.now()-3_600_000).toISOString();
+  const history = (lastTopAt: string) => ({ bird: { lastTopAt, backlog: [{ next: "history", since: lastTopAt }] } });
+  await sql`UPDATE sources SET cursor=${sql.json(history(olderHead))},next_fetch_at=NULL,last_ok_at=now(),interval_minutes=180 WHERE id=${sourceId}`;
+  await sql`INSERT INTO sources(id,name,kind,config,tier,enabled,interval_minutes,next_fetch_at,last_ok_at,cursor)
+    VALUES(${extra},'Waiting history','x_search',${sql.json(sourceConfig)},'T1',true,180,NULL,now()-interval '1 hour',${sql.json(history(newerHead))})`;
+  try {
+    await scheduleBirdSource();
+    let jobs = await sql`SELECT data FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId' IN ${sql([sourceId,extra])}`;
+    assert.equal(jobs.length, 1); assert.equal(jobs[0]!.data.sourceId, extra);
+    await sql`DELETE FROM pgboss.job WHERE name='sources.fetch' AND data->>'sourceId'=${extra}`;
+    await sql`UPDATE sources SET next_fetch_at=NULL,last_ok_at=now() WHERE id=${extra}`;
+    await sql`UPDATE sources SET last_ok_at=now()-interval '30 minutes' WHERE id=${sourceId}`;
+    await scheduleBirdSource();
+    jobs = await sql`SELECT data FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId' IN ${sql([sourceId,extra])}`;
+    assert.equal(jobs.length, 1); assert.equal(jobs[0]!.data.sourceId, sourceId);
+  } finally {
+    await sql`DELETE FROM pgboss.job WHERE name='sources.fetch' AND data->>'sourceId' IN ${sql([sourceId,extra])}`;
+    await sql`UPDATE sources SET enabled=false WHERE id=${extra}`;
+  }
+});
+
+test("scheduled Bird work hands off one serialized job without a minute wait, while a skip does not self-chain", async () => {
+  const collecting = process.env.COLLECT_ENABLED;
+  const kinds = process.env.COLLECT_KINDS;
+  const handlers = new Map<string, (jobs: unknown[]) => Promise<unknown>>();
+  const fakeBoss = { work: async (name: string, _options: unknown, handler: (jobs: unknown[])=>Promise<unknown>) => { handlers.set(name, handler); } } as unknown as PgBoss;
+  await registerSourceJobs(fakeBoss);
+  const extra = `${sourceId}-handoff`;
+  await sql`INSERT INTO sources(id,name,kind,config,tier,enabled,interval_minutes,next_fetch_at)
+    VALUES(${extra},'Next head','x_search',${sql.json(sourceConfig)},'T1',true,180,NULL)`;
+  await sql`UPDATE budgets SET enabled=false,per_minute=0,per_hour=0,per_day=0 WHERE service='bird'`;
+  try {
+    const job = await enqueue(QUEUES.fetchSource, { sourceId, birdScheduled: true }, { singletonKey: sourceId });
+    await sql`UPDATE pgboss.job SET state='active',started_on=now() WHERE id=${job}`;
+    await handlers.get(QUEUES.fetchSource)!([{ id: job, data: { sourceId, birdScheduled: true } }]);
+    const next = await sql`SELECT data FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId'=${extra}`;
+    assert.equal(next.length, 1); assert.equal(next[0]!.data.birdScheduled, true);
+    assert.equal(await scheduleBirdSource(job!), 0, "the ready successor prevents a second queued Bird job");
+    await sql`DELETE FROM pgboss.job WHERE name='sources.fetch' AND data->>'sourceId'=${extra}`;
+    process.env.COLLECT_KINDS = "rss";
+    await handlers.get(QUEUES.fetchSource)!([{ id: job, data: { sourceId, birdScheduled: true } }]);
+    assert.equal((await sql`SELECT id FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId'=${extra}`).length, 0,
+      "a completed old scheduled job cannot restart a collection kind that was removed");
+    process.env.COLLECT_KINDS = "x_search";
+    process.env.COLLECT_ENABLED = "false";
+    await handlers.get(QUEUES.fetchSource)!([{ id: job, data: { sourceId, birdScheduled: true } }]);
+    assert.equal((await sql`SELECT id FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId'=${extra}`).length, 0,
+      "a completed old scheduled job cannot bypass the collection valve");
+    process.env.COLLECT_ENABLED = "true";
+    await sql`UPDATE sources SET enabled=false WHERE id=${sourceId}`;
+    await handlers.get(QUEUES.fetchSource)!([{ id: job, data: { sourceId, birdScheduled: true } }]);
+    assert.equal((await sql`SELECT id FROM pgboss.job WHERE name='sources.fetch' AND state='created' AND data->>'sourceId'=${extra}`).length, 0);
+  } finally {
+    if (collecting === undefined) delete process.env.COLLECT_ENABLED; else process.env.COLLECT_ENABLED = collecting;
+    if (kinds === undefined) delete process.env.COLLECT_KINDS; else process.env.COLLECT_KINDS = kinds;
+    await sql`DELETE FROM pgboss.job WHERE name='sources.fetch' AND data->>'sourceId' IN ${sql([sourceId,extra])}`;
+    await sql`UPDATE sources SET enabled=false WHERE id=${extra}`;
   }
 });

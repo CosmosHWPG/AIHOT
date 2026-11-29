@@ -46,7 +46,7 @@ test("first Bird import is one bounded page and only original target posts advan
   assert.equal(result.lastId, own.id_str);
   assert.equal(result.birdCursor!.coverage, "partial");
   assert.equal(result.birdCursor!.backlog[0]!.next, "older");
-  assert.equal(result.nextFetchMinutes, 5);
+  assert.equal(result.nextFetchAt, new Date(now + 5 * 60_000).toISOString());
 });
 
 test("backlog resumes separately; new polling starts at the timeline top after the planned interval", async () => {
@@ -61,9 +61,28 @@ test("backlog resumes separately; new polling starts at the timeline top after t
   assert.equal(complete.birdCursor!.backlog.length, 0);
   assert.equal(complete.birdCursor!.coverage, "complete");
   assert.equal(complete.lastId, first.lastId);
+  assert.equal(complete.nextFetchAt, new Date(now + 2 * 3_600_000).toISOString(), "history completion does not restart the head interval");
   const newCalls: Array<string | null | undefined> = [];
   await fetchBirdTimeline(s, async (_handle, opts) => { newCalls.push(opts.cursor); return page([tweet(0)], "fresh-next"); }, now + 2 * 3_600_000);
   assert.deepEqual(newCalls, [null]);
+});
+
+test("history due in five minutes yields to a head due sooner and never postpones it after history completes", async () => {
+  const first = await fetchBirdTimeline(source(), async () => page([tweet(1)], "older"), now);
+  const s = source({ cursor: { initializedAt: new Date(now).toISOString(), lastTweetId: first.lastId, bird: first.birdCursor } });
+  const nearDue = now + 119 * 60_000;
+  const pending = await fetchBirdTimeline(s, async (_handle, opts) => {
+    assert.equal(opts.cursor, "older"); return page([tweet(2)], "still-older");
+  }, nearDue);
+  assert.equal(pending.nextFetchAt, new Date(now + 120 * 60_000).toISOString());
+  const completed = await fetchBirdTimeline(s, async () => page([tweet(49)], null), nearDue);
+  assert.equal(completed.nextFetchAt, pending.nextFetchAt);
+  const head = await fetchBirdTimeline({ ...s, cursor: { ...s.cursor, bird: pending.birdCursor } }, async (_handle, opts) => {
+    assert.equal(opts.cursor, null, "an overdue head wins even while an older cursor remains");
+    return page([tweet(0)], "new-older");
+  }, now + 120 * 60_000);
+  assert.equal(head.birdCursor!.lastTopAt, new Date(now + 120 * 60_000).toISOString());
+  assert.ok(head.birdCursor!.backlog.some(b=>b.next === "still-older"), "head refresh retains the previous history stretch");
 });
 
 test("a failed later CLI page preserves successful candidates, receipts and its resume position", async () => {

@@ -5,13 +5,14 @@ import { randomUUID } from "node:crypto";
 import { sql, closeDb } from "@aihot/backend/db";
 import { audit } from "@aihot/backend/audit";
 import { upsertMaterial } from "@aihot/backend/content/materials";
-import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
+import { getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle, republishSource } from "@aihot/backend/publication/publish";
 import { listedCondition } from "@aihot/backend/publication/scope";
 import { loadStoryDetail } from "@aihot/backend/publication/stories";
 import { updateSource } from "@aihot/backend/admin/sources";
 import { upgradeSources, managedKey, UPGRADE_ACTOR, type UpgradeSource, type SourceProfileManifest } from "../scripts/corescope-source-upgrade.ts";
 import { tag } from "./setup.ts";
+import { applyBirdRefresh, planBirdRefresh } from "../scripts/corescope-bird.ts";
 
 const T = tag();
 const BODY = `Original technical evidence ${T} `.repeat(30);
@@ -38,6 +39,57 @@ const run = (s: UpgradeSource, apply = true, profiles = manifest(s), legacyNativ
   upgradeSources({ sources: [s], profiles, legacyNativeConfigs, apply });
 const stored = async (id: string) => (await sql`SELECT * FROM sources WHERE id=${id}`)[0]!;
 const ledger = async (id: string) => (await sql`SELECT value,updated_at FROM settings WHERE key=${managedKey(id)}`)[0];
+
+test("reviewed Bird head refresh changes only the old daily schedule, is idempotent and survives an older pack", async () => {
+  await getBoss();
+  const birdConfig = { provider: "bird", query: "from:OpenAI -filter:replies", bird: { maxPagesPerRound: 1 } };
+  const daily = await source("bird-cadence", { kind: "x_search", config: birdConfig, enabled: true, interval_minutes: 1440 });
+  const custom = await source("bird-custom", { kind: "x_search", config: birdConfig, enabled: true, interval_minutes: 60 });
+  await run(daily);
+  const originalCursor = { lastTweetId: "123", initializedAt: "2026-11-20T00:00:00Z", bird: {
+    lastTopAt: "2026-11-28T00:00:00Z", backlog: [{ next: "private-opaque-history", since: "2026-11-27T00:00:00Z", lowerId: "111" }],
+    gap: { from: "2026-10-01T00:00:00Z", to: "2026-10-02T00:00:00Z", reason: "provider_switch_backlog" },
+  } };
+  await sql`UPDATE sources SET cursor=${sql.json(originalCursor)},next_fetch_at='2100-01-01' WHERE id=${daily.id}`;
+  const original = await stored(daily.id);
+  const customBefore = await stored(custom.id);
+  const plan = await planBirdRefresh({ ids: [daily.id,custom.id], now: new Date("2026-11-29T00:00:00Z") });
+  assert.equal(plan.rows.length, 2);
+  assert.ok(!JSON.stringify(plan).includes("private-opaque-history"), "the reviewed plan contains dates and counts, not the opaque cursor");
+  const result = await applyBirdRefresh(plan);
+  assert.equal(result.updated, 1);
+  assert.equal(result.results.find(r=>r.sourceId===custom.id)!.status, "preserved_custom_interval");
+  const changed = await stored(daily.id);
+  assert.equal(changed.interval_minutes, 180);
+  assert.equal(changed.next_fetch_at.toISOString(), "2026-11-29T00:00:00.000Z");
+  for (const key of ["config","cursor","participation_mode","site_fulltext","syndicate_fulltext","last_ok_at","fail_count","last_error"]) {
+    assert.deepEqual(changed[key], original[key], `${key} is not a cadence edit`);
+  }
+  assert.deepEqual(await stored(custom.id), customBefore);
+  const audits = await sql`SELECT action,before,after FROM audit_log WHERE subject=${`source:${daily.id}`} AND action='source.update'`;
+  assert.equal(audits.length, 1); assert.equal(audits[0]!.before.interval_minutes, 1440); assert.equal(audits[0]!.after.interval_minutes, 180);
+  assert.ok(audits[0]!.after.next_fetch_at);
+  assert.deepEqual(Object.keys(audits[0]!.after).sort(), ["interval_minutes","next_fetch_at"]);
+  assert.equal((await applyBirdRefresh(plan)).updated, 0);
+  assert.deepEqual(await stored(daily.id), changed, "a repeated apply does not move the due time or append another audit");
+  assert.equal((await sql`SELECT id FROM audit_log WHERE subject=${`source:${daily.id}`} AND action='source.update'`).length, 1);
+  const reconciled = await run(daily);
+  assert.equal((await stored(daily.id)).interval_minutes, 180);
+  assert.ok(reconciled.results[0]!.preservedFields.includes("interval_minutes"));
+  assert.ok((await ledger(daily.id))!.value.protectedFields.includes("interval_minutes"));
+  assert.equal((await sql`SELECT id FROM pgboss.job WHERE data->>'sourceId'=${daily.id}`).length, 0, "schedule repair does not enqueue recollection or republishing");
+});
+
+test("a stale Bird refresh plan cannot overwrite an intervening source edit", async () => {
+  const s = await source("bird-stale", { kind: "x_search", enabled: true, interval_minutes: 1440,
+    config: { provider: "bird", query: "from:OpenAI -filter:replies" } });
+  const plan = await planBirdRefresh({ ids: [s.id] });
+  await sql`UPDATE sources SET updated_at=updated_at+interval '1 second',name='Reviewed source' WHERE id=${s.id}`;
+  const before = await stored(s.id);
+  const result = await applyBirdRefresh(plan);
+  assert.equal(result.updated, 0); assert.equal(result.results[0]!.status, "conflict");
+  assert.deepEqual(await stored(s.id), before);
+});
 
 async function material(sourceId: string) {
   return (await upsertMaterial({ sourceId, url: `https://example.org/upgrade-material-${sourceId}`, title: "Original model release",

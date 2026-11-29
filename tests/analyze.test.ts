@@ -25,10 +25,11 @@ const T = tag();
 const SOURCE = `test-analyze-${T}`;
 const X_SOURCE = `test-analyze-x-${T}`;
 const CLASSED_SOURCE = `test-analyze-classed-${T}`;
+const BUSINESS_SOURCE = `test-analyze-business-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string; body: { messages: Array<{ role: string; content: unknown }>; response_format?: unknown } }
 const requests: Req[] = [];
-const MARKERS = ["CLEAR", "RESCUE", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "BAD_STRUCT"];
+const MARKERS = ["CLEAR", "RESCUE", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "BAD_STRUCT", "AIBUS_IP", "AIBUS_SUPPLY", "AI_NAMEONLY"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
 // the same after a site recalibrates them: selected when the two add up to 2 × T1, written like a
 // selected item when they add up to more than 2 × FLOOR, translated otherwise.
@@ -41,6 +42,7 @@ const scoreAnswers: Record<string, number[]> = {
   CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
   BARE: [FLOOR - 2, FLOOR - 4], VAGUE: [T1, T1 + 2], WORDY: [T1, T1], REFUSAL: [T1, T1], RENUMBER: [T1, T1], UNMENDED: [T1, T1],
   ECOSYS: [CLASS_FLOOR, CLASS_FLOOR - 1],
+  AIBUS_IP: [T2 - 1, T2 - 1], AIBUS_SUPPLY: [T2 - 1, T2 - 1],
 };
 
 const WORDY = ["WORDY", "REFUSAL", "RENUMBER", "UNMENDED"];
@@ -60,7 +62,7 @@ const provider = await stub(async (_hit, req) => {
     waiting.entered.open();
     await waiting.release.promise;
   }
-  if (step === "prefilter") return answer({ label: marker === "OFFTOPIC" || marker === "BARE" ? "BLOCK" : marker === "VAGUE" ? "UNKNOWN" : "PASS", reason: "测试" });
+  if (step === "prefilter") return answer({ label: marker === "OFFTOPIC" || marker === "BARE" || marker === "AI_NAMEONLY" ? "BLOCK" : marker === "VAGUE" ? "UNKNOWN" : "PASS", reason: "测试" });
   if (step === "score") return answer({ attentionScore: scoreAnswers[marker]?.shift() ?? SELECTING_SCORE });
   // Copy with a word a site keeps from readers (added to the pack's list below), and its mended form: whole (WORDY),
   // refused by the provider, with a number changed, or with as many such words as before.
@@ -87,7 +89,8 @@ before(async () => {
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES
     (${SOURCE}, 'Test analyze source', 'rss', 'T1', 'editorial', '2100-01-01'),
     (${X_SOURCE}, 'Test X account', 'x_search', 'T1', 'editorial', '2100-01-01'),
-    (${CLASSED_SOURCE}, 'Test official source that gets a class', 'rss', 'T1', 'editorial', '2100-01-01')`;
+    (${CLASSED_SOURCE}, 'Test official source that gets a class', 'rss', 'T1', 'editorial', '2100-01-01'),
+    (${BUSINESS_SOURCE}, 'Test industry business reporting', 'rss', 'T2', 'editorial', '2100-01-01')`;
 });
 after(async () => {
   await provider.close();
@@ -155,6 +158,31 @@ test("a selected item: prefilter, two scores, the content understanding and the 
   assert.equal(r.output.fact.evidence, "a lab released a model");
   const score = requests.find((q) => q.marker === "CLEAR" && q.step === "score")!;
   assert.match(score.user, /【标题】\nCLEAR model release/, "the score reads the original title, before any writing");
+});
+
+test("AI business evidence reaches the prefilter without bypassing independent scores or the media selection threshold", async () => {
+  const cases = [
+    ["AIBUS_IP", "OpenAI countersues over an unreleased hardware roadmap", "OpenAI alleges that a former employee took its unreleased hardware roadmap to a competitor, affecting the planned product launch."],
+    ["AIBUS_SUPPLY", "Supplier pressure limits OpenAI hardware launch", "A shared supplier moved OpenAI production after a competitor objected. OpenAI has only one or two qualified suppliers per function, delaying its hardware launch."],
+  ] as const;
+  for (const [marker, title, bodyText] of cases) {
+    const id = await article(marker, { sourceId: BUSINESS_SOURCE, title, bodyText: `${marker}: ${bodyText}` });
+    const result = (await analyzeArticle(id))!;
+    const sent = requests.find(r => r.marker === marker && r.step === "prefilter")!;
+    const system = String(sent.body.messages[0]!.content);
+    assert.ok(sent.user.includes(bodyText), "the judgement receives the concrete business impact in the original material");
+    assert.match(system, /AI 经营与竞争[\s\S]*不要求[\s\S]*算法/);
+    assert.match(system, /知识产权诉讼[\s\S]*供应链[\s\S]*具体影响[\s\S]*PASS/);
+    assert.match(system, /不要按公司名或缩写机械放行/, "a company name alone remains insufficient");
+    assert.equal(result.output!.relevance, "pass");
+    assert.equal(calls(marker).filter(step => step === "score").length, 2, "relevance is separate from both scoring judgements");
+    assert.deepEqual([result.output!.score, result.output!.selected, (await row(id)).output.threshold], [T2 - 1, false, T2],
+      "an on-topic business report below the unchanged media threshold cannot become selected");
+  }
+  const unrelated = await article("AI_NAMEONLY", { sourceId: BUSINESS_SOURCE, title: "A former OpenAI engineer shares holiday photos",
+    bodyText: "AI_NAMEONLY: A former OpenAI employee described a family holiday. No product, service or business decision was involved." });
+  assert.equal((await analyzeArticle(unrelated))!.output!.relevance, "block");
+  assert.deepEqual(calls("AI_NAMEONLY"), ["prefilter"], "a company name in a person's biography does not require scoring or publication");
 });
 
 test("a word the site keeps from readers goes back once to be changed; copy without one is not sent", async () => {

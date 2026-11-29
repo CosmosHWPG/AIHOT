@@ -2842,7 +2842,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -2874,7 +2874,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -2906,7 +2906,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -2938,7 +2938,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -2970,7 +2970,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3002,7 +3002,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3034,7 +3034,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3066,7 +3066,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3098,7 +3098,7 @@
       "first_party": false,
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3147,7 +3147,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:nielsrogge",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3179,7 +3179,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:gneubig",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3211,7 +3211,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:jeremyphoward",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3243,7 +3243,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:aiatmeta",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3275,7 +3275,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:kimi_moonshot",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3307,7 +3307,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:hendrycks",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3339,7 +3339,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:janleike",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3371,7 +3371,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:omarsar0",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3403,7 +3403,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:ch402",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3435,7 +3435,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:tri_dao",
       "participation_mode": "hot_signal",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3467,7 +3467,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:larsencc",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3499,7 +3499,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:mattyp",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3531,7 +3531,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:muse",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3563,7 +3563,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:adocomplete",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3595,7 +3595,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:dkundel",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3627,7 +3627,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:lydiahallie",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3659,7 +3659,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:embirico",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3691,7 +3691,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:metanewsroom",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3723,7 +3723,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:ammaar",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3755,7 +3755,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:christinesed",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3787,7 +3787,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:dtrinh",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3819,7 +3819,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:dps",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3851,7 +3851,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:lingxi",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3883,7 +3883,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:pengzheng_",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3915,7 +3915,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:roshan_s",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3947,7 +3947,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:xiaomimimo",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -3979,7 +3979,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:alexcornell",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4011,7 +4011,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:baltaaazr",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4043,7 +4043,7 @@
       "owner_entity_id": null,
       "signal_group_id": "author:bigt_sheesh",
       "participation_mode": "editorial",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4078,7 +4078,7 @@
         }
       },
       "signal_group_id": "author:petermccrory",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4111,7 +4111,7 @@
         }
       },
       "signal_group_id": "author:deepseek_ai",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4144,7 +4144,7 @@
         }
       },
       "signal_group_id": "author:theworldlabs",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4177,7 +4177,7 @@
         }
       },
       "signal_group_id": "author:thinkymachines",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4210,7 +4210,7 @@
         }
       },
       "signal_group_id": "author:decohack",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4243,7 +4243,7 @@
         }
       },
       "signal_group_id": "author:finkd",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4276,7 +4276,7 @@
         }
       },
       "signal_group_id": "author:merettm",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4309,7 +4309,7 @@
         }
       },
       "signal_group_id": "author:miramurati",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4342,7 +4342,7 @@
         }
       },
       "signal_group_id": "author:mntruell",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4375,7 +4375,7 @@
         }
       },
       "signal_group_id": "author:sainingxie",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4408,7 +4408,7 @@
         }
       },
       "signal_group_id": "author:shaoruu",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4441,7 +4441,7 @@
         }
       },
       "signal_group_id": "author:siliconflowai",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4474,7 +4474,7 @@
         }
       },
       "signal_group_id": "author:unitreerobotics",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4507,7 +4507,7 @@
         }
       },
       "signal_group_id": "author:xsquarerobot",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4540,7 +4540,7 @@
         }
       },
       "signal_group_id": "author:addyosmani",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4573,7 +4573,7 @@
         }
       },
       "signal_group_id": "author:dmwlff",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4606,7 +4606,7 @@
         }
       },
       "signal_group_id": "author:promptarmor",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4639,7 +4639,7 @@
         }
       },
       "signal_group_id": "author:jensenhuang",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4672,7 +4672,7 @@
         }
       },
       "signal_group_id": "author:kateclarktweets",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4704,7 +4704,7 @@
         }
       },
       "signal_group_id": "author:edbayes",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4736,7 +4736,7 @@
         }
       },
       "signal_group_id": "author:mark_k",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",
@@ -4768,7 +4768,7 @@
         }
       },
       "signal_group_id": "author:levelsio",
-      "interval_minutes": 1440,
+      "interval_minutes": 180,
       "tags": [
         "AI",
         "X原始账号",

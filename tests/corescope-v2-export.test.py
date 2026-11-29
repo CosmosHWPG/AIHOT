@@ -37,6 +37,56 @@ class BridgeExportTests(unittest.TestCase):
         self.assertEqual(first[2]["supplemental_added"], 1)
         self.assertFalse(first[1][0]["bridge_enabled"])
 
+    def test_reviewed_media_rss_survive_refresh_without_rewriting_existing_sources(self):
+        root = SCRIPT.parent.parent
+        directory = json.loads((root / "industry/sources.json").read_text(encoding="utf-8"))["sources"]
+        supplement = json.loads((root / "industry/corescope-online-supplement.json").read_text(encoding="utf-8"))
+        wanted = {"corescope-rss-bbc-technology", "corescope-rss-9to5mac", "corescope-rss-techmeme",
+                  "corescope-rss-siliconangle", "corescope-rss-futurism"}
+        additions = [s for s in supplement["sources"] if s["id"] in wanted]
+        self.assertEqual({s["id"] for s in additions}, wanted)
+        reviewed = {"schemaVersion": 1, "sources": additions,
+                    "verifications": {s["id"]: supplement["verifications"][s["id"]] for s in additions}}
+        existing = [s for s in directory if s["id"] not in wanted]
+        original = json.dumps(existing, sort_keys=True)
+        count = len(existing)
+        stats = MOD.merge_supplements(existing, {}, [reviewed], set(), {})
+        self.assertEqual(set(stats["supplemental_source_ids"]), wanted)
+        self.assertEqual(json.dumps(existing[:count], sort_keys=True), original,
+                         "refresh must retain every prior source, including pauses, routes, modes and licenses")
+        by_id = {s["id"]: s for s in existing}
+        self.assertEqual(by_id, {s["id"]: s for s in directory})
+        self.assertEqual(MOD.merge_supplements(existing, {}, [reviewed], set(), {})["supplemental_added"], 0)
+        for source in additions:
+            self.assertEqual((source["kind"], source["participation_mode"], source["enabled"]), ("rss", "editorial", True))
+            self.assertFalse(source["site_fulltext"])
+            self.assertFalse(source["syndicate_fulltext"])
+            self.assertEqual(source["config"]["_aihot"]["initialBackfillLimit"], 10)
+            self.assertNotIn("summaryIsBody", source["config"], "short feed descriptions must not be promoted to full bodies")
+        self.assertTrue(by_id["corescope-rss-techmeme"]["config"]["preserveUrlFragment"],
+                        "Techmeme keeps the original entry anchor in its stored material identity")
+
+    def test_reviewed_bird_pace_survives_supplement_regeneration(self):
+        root = SCRIPT.parent.parent
+        supplement = json.loads((root / "industry/corescope-online-x-supplement.json").read_text(encoding="utf-8"))
+        incoming = {s["id"] for s in supplement["sources"]}
+        directory = json.loads((root / "industry/sources.json").read_text(encoding="utf-8"))["sources"]
+        regenerated = [s for s in directory if s["id"] not in incoming]
+        MOD.merge_supplements(regenerated, {}, [supplement], set(), {})
+        self.assertTrue(regenerated)
+        self.assertTrue(all(s["interval_minutes"] == 180 for s in regenerated if s["kind"] == "x_search"),
+                        "a future source refresh must not restore the retired daily Bird polling interval")
+
+    def test_rss_initial_import_is_bounded_and_validated_before_alias_dedup(self):
+        source = {"id": "corescope-rss-reviewed", "kind": "rss", "config": {"feedUrl": "https://example.org/feed"}, "enabled": True}
+        for limit in [None, True, False, 0, 11, 20, 10.0, "10"]:
+            with self.subTest(limit=limit):
+                candidate = {**source, "config": {**source["config"], "_aihot": {"initialBackfillLimit": limit}}}
+                with self.assertRaisesRegex(ValueError, "RSS initialBackfillLimit"):
+                    MOD.merge_supplements([source], {}, [self.supplement(candidate)], set(), {})
+        default, _, _ = MOD.source_pack([], [], set(), None, None, [self.supplement(source)])
+        self.assertEqual(default[0]["config"]["_aihot"]["initialBackfillLimit"], 2)
+
     def test_supplement_x_exact_handle_reuses_paused_v2_id_without_reactivation(self):
         row = {"id": 193, "name": "Paused X", "status": "已接入", "original_url": "https://x.com/Zai_org"}
         x = {"id": "corescope-x-zai-org", "name": "Zai X", "kind": "x_search",
@@ -91,12 +141,12 @@ class BridgeExportTests(unittest.TestCase):
         ]
         for source in sources:
             source["enabled"] = True
-            source["config"]["_aihot"] = {"initialBackfillLimit": 20, "initialBackfillMonths": 1}
+            source["config"]["_aihot"] = {"initialBackfillLimit": 10 if source["kind"] == "rss" else 20, "initialBackfillMonths": 1}
         pack, _, _ = MOD.source_pack([], [], set(), None, None, [self.supplement(*sources)])
         self.assertEqual(len(pack), len(sources))
         for source in pack:
             self.assertEqual(source["config"]["_aihot"]["initialBackfillLimit"],
-                             20 if source["kind"] == "mp_account" else 2)
+                             20 if source["kind"] == "mp_account" else 10 if source["kind"] == "rss" else 2)
             self.assertEqual(source["config"]["_aihot"]["initialBackfillMonths"], 1)
 
     def test_supplement_mp_identity_requires_biz_and_preserves_distinct_channels(self):

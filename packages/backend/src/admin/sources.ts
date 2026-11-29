@@ -181,16 +181,21 @@ const EDITABLE = z
 /** What the installed modules do for a source kind they collect themselves (their server.ts sourceKinds). */
 const kindHooks = (kind: string) => serverModules().flatMap((m) => m.sourceKinds?.[kind] ?? []);
 
-export async function updateSource(id: string, input: { patch: unknown; version: string; reason?: string }, actor: string) {
+export async function updateSource(id: string, input: { patch: unknown; version: string; reason?: string }, actor: string,
+  schedule?: { nextFetchAt: Date }) {
   const patch = EDITABLE.parse(input.patch);
-  const after = await saveSource(id, patch, input, actor);
+  if (schedule && (patch.interval_minutes === undefined || !Number.isFinite(schedule.nextFetchAt.getTime()))) {
+    throw new UnsupportedConfig("调整下次采集时间须同时提供有效采集间隔");
+  }
+  const after = await saveSource(id, patch, input, actor, schedule);
   if (!after || !patch.uses) return after;
   // New uses may ask for a faster pace: from now, not from the next daily adaptation.
   await applyUsePace(id);
   return (await sql`SELECT * FROM sources WHERE id = ${id}`)[0];
 }
 
-async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { version: string; reason?: string }, actor: string) {
+async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { version: string; reason?: string }, actor: string,
+  schedule?: { nextFetchAt: Date }) {
   return sql.begin(async (tx) => {
     // Creation and address edits share the lock: checking then inserting must not race.
     if (patch.config) await tx`SELECT pg_advisory_xact_lock(hashtext('admin-source-identity'))`;
@@ -237,7 +242,8 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
       health = CASE WHEN ${patch.enabled ?? null}::boolean IS FALSE THEN 'paused' WHEN ${kindChanged || changedRoute} AND enabled OR ${patch.enabled ?? null}::boolean IS TRUE AND health = 'paused' THEN 'unknown' ELSE health END,
       fail_count = CASE WHEN ${changedRoute} THEN 0 ELSE fail_count END,
       last_error = CASE WHEN ${changedRoute} THEN NULL ELSE last_error END,
-      next_fetch_at = CASE WHEN ${patch.enabled ?? null}::boolean IS TRUE OR ${kindChanged || changedRoute} AND enabled THEN now() ELSE next_fetch_at END
+      next_fetch_at = CASE WHEN ${schedule !== undefined} THEN ${schedule?.nextFetchAt ?? null}::timestamptz
+        WHEN ${patch.enabled ?? null}::boolean IS TRUE OR ${kindChanged || changedRoute} AND enabled THEN now() ELSE next_fetch_at END
       WHERE id = ${id} RETURNING *`;
     if (before.participation_mode !== "editorial" && after!.participation_mode === "editorial") {
       // A heat-only decision cannot admit the first editorial judgement to selection. Previously
@@ -248,8 +254,8 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
       await resumeSourceArticles(id, tx);
     }
     await audit(actor, "source.update", `source:${id}`, input.reason ?? null,
-      { ...Object.fromEntries(keys.map((k) => [k, before[k]])), ...(kindChanged ? { cursor: before.cursor } : {}) },
-      { ...patch, ...(kindChanged ? { cursor } : {}) }, { db: tx });
+      { ...Object.fromEntries(keys.map((k) => [k, before[k]])), ...(kindChanged ? { cursor: before.cursor } : {}), ...(schedule ? { next_fetch_at: before.next_fetch_at } : {}) },
+      { ...patch, ...(kindChanged ? { cursor } : {}), ...(schedule ? { next_fetch_at: schedule.nextFetchAt } : {}) }, { db: tx });
     if (before.participation_mode === "editorial" && after!.participation_mode !== "editorial") {
       const articles = await tx<{ id: string }[]>`SELECT id FROM articles WHERE source_id=${id}`;
       await invalidateStoryInputs(tx, articles.map(row=>row.id), new Date());

@@ -4,18 +4,20 @@ import { stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
+import { z } from "zod";
 import { upsertMaterial } from "@aihot/backend/content/materials";
-import { analyzeArticle, buildScoreInput, loadAnalyzeInput, PROMPT_VERSIONS, runSelectionScores, SCORE_SYSTEM, ScoreSchema } from "@aihot/backend/editorial/analyze";
+import { analyzeArticle, buildScoreInput, loadAnalyzeInput, PROMPT_VERSIONS, runSelectionPrefilter, runSelectionScores, SCORE_SYSTEM, ScoreSchema } from "@aihot/backend/editorial/analyze";
 import { chatJson, ModelOutputError } from "@aihot/backend/providers/llm";
 import { completeReceipt, ReceiptBusyError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { ITEM_TYPES } from "@aihot/industry/taxonomy";
-import { UNDERSTAND_SYSTEM } from "@aihot/backend/editorial/writing";
+import { prefilterUser, PREFILTER_SYSTEM, UNDERSTAND_SYSTEM } from "@aihot/backend/editorial/writing";
 
 const T = tag();
 const sourceId = `test-output-recovery-${T}`;
 const requests: Array<{ step: string; body: Record<string, any> }> = [];
 let truncateLegacy = false;
+let legacyPrefilterBlock = false;
 let understanding: Record<string, unknown> = {};
 const validUnderstanding = () => ({ itemType: "industry_event", authorRole: "relayer", tags: ["行业动态"], editorialJudgment: "解释已公开的产业变化。", titleZh: "企业公布基础设施合作计划", summaryZh: "企业公布了基础设施合作计划。双方披露了合作范围。" });
 const provider = await stub((_hit, req) => {
@@ -27,7 +29,7 @@ const provider = await stub((_hit, req) => {
   if (step === "score" && body.max_tokens === 1024 && truncateLegacy) {
     return { choices: [{ finish_reason: "length", message: { content: null, reasoning: "test reasoning" } }], usage: { completion_tokens: 1024, completion_tokens_details: { reasoning_tokens: 1024 } } };
   }
-  const content = step === "prefilter" ? { label: "PASS", reason: "测试" }
+  const content = step === "prefilter" ? { label: legacyPrefilterBlock ? "BLOCK" : "PASS", reason: "测试" }
     : step === "score" ? { attentionScore: 80 }
     : step === "understand" ? understanding
     : step === "structure" ? { category: "ai-industry", tags: ["行业动态"], subjects: [], fact: null }
@@ -57,6 +59,33 @@ async function legacyScore(a: Awaited<ReturnType<typeof article>>, number: numbe
     system: SCORE_SYSTEM, user: buildScoreInput(a), schema: ScoreSchema, temperature: 0.2, maxTokens: 1024,
     attemptTag: `score-${number}`, ...changes });
 }
+
+test("a changed prefilter policy does not reuse a completed BLOCK, and a retry reuses only the new answer", async () => {
+  const a = await article("business-policy");
+  let old;
+  try {
+    legacyPrefilterBlock = true;
+    old = await chatJson({ model: "default", purpose: "prefilter_article", subject: `article:${a.id}@${a.revision}`,
+      promptVersion: "prefilter@previous-business-policy", system: "旧版宽召回预筛：仅判断 AI 技术。", user: prefilterUser(a),
+      schema: z.object({ label: z.enum(["PASS", "BLOCK", "UNKNOWN"]), reason: z.string() }), temperature: 0, maxTokens: 512 });
+    await completeReceipt(sql, old.receiptId);
+  } finally { legacyPrefilterBlock = false; }
+  assert.equal(old.data.label, "BLOCK");
+  const start = requests.length;
+  const current = await runSelectionPrefilter(a);
+  assert.equal(current.label, "PASS");
+  assert.notEqual(current.receiptId, old.receiptId);
+  assert.equal(current.reused, false);
+  assert.equal(requests.length - start, 1);
+  assert.equal(requests[start]!.body.messages[0].content, PREFILTER_SYSTEM);
+  const again = await runSelectionPrefilter(a);
+  assert.deepEqual([again.receiptId, again.reused], [current.receiptId, true]);
+  assert.equal(requests.length - start, 1, "no attempt tag or second payment is needed for the same new prompt identity");
+  const [prior] = await sql`SELECT status, attempts FROM receipts WHERE id = ${old.receiptId}`;
+  assert.deepEqual({ ...prior }, { status: "completed", attempts: 1 }, "the old business judgement stays as completed historical evidence");
+  const [next] = await sql`SELECT request->>'promptVersion' AS prompt_version FROM receipts WHERE id = ${current.receiptId}`;
+  assert.equal(next!.prompt_version, PROMPT_VERSIONS.prefilter);
+});
 
 test("a truncated 1024-token score gets a separate audited 4096-token identity and then reuses it", async () => {
   const a = await article("truncated");

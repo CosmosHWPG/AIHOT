@@ -30,9 +30,9 @@ CoreScope 已新增 `provider=bird`，用自己的 Node24 调用项目内固定�
 
 试点后，本机来源路由按5→20→114扩展，114个启用X来源已配置为Bird；持久Windows托管worker逐个推进。**这不表示114个作者均已真实抓取成功。** 下方status的 `fleet.succeeded/awaiting_success` 与逐源详情反映实际进度。
 
-初始政策保持1 CLI/分钟、10/滚动小时、120/滚动24小时；模型额度保持原值。全量目标间隔1440分钟，续读可提前检查，但同样受总预算、公平调度和冷却限制。一个CLI可能包含多个X请求，不能以CLI次数充当精确HTTP请求数，也不能据此保证两套系统合计流量。114个作者各一页加正文/重试可能超过日额度，实际覆盖会延后，不承诺24小时内全部完整。
+2026-10-13初始政策为1 CLI/分钟、10/滚动小时、120/滚动24小时；当时全量目标间隔1440分钟，续读可提前检查，同样受总预算、公平调度和冷却限制。后续用户关闭次数预算，但旧1440分钟计划没有随之恢复。2026-11-29的修正及显式迁移命令见下方“抓新与历史独立调度”。一个CLI可能包含多个X请求，不能以CLI次数充当精确HTTP请求数，也不能据此保证两套系统合计流量。
 
-每分钟至多排一个Bird作者，优先最近成功时间较早的到期来源。额度、已有排队任务、租约或冷却阻止排队时不虚增抓取失败；手工容量门控返回skipped/deferred并保留健康状态。RSS、网页、JSON、公众号及V2只读桥继续独立运行。
+一分钟定时器负责发现到期来源；正常Bird任务结束后串行接力下一项，不再把每分钟一个作者当成关闭预算后的隐含限额。最多保留一个待执行或正在调用的Bird任务，首页到期优先，历史续页利用其他时段。额度、已有排队任务、租约或冷却阻止排队时不虚增抓取失败；手工容量门控返回skipped/deferred并保留健康状态。RSS、网页、JSON、公众号及V2只读桥继续独立运行。
 
 源包保留可选Xquik默认配置；本机Bird偏好保存在独立数据库并有审计，seed/route-upgrade保留人工配置。新的独立安装按plan/enable显式迁移，不依赖这台机器的数据库或私有.env。不自动回退到付费供应商。
 
@@ -73,7 +73,7 @@ node --env-file=.env scripts/corescope-bird.ts enable
 # 手工真实验证最多五个来源，遵守同一预算。
 node --env-file=.env scripts/corescope-bird.ts fetch --ids=corescope-x-anthropicai
 
-# 试点通过后全量迁移，默认目标间隔1440分钟。
+# 首次将已审核的账号切换到Bird，默认抓新间隔180分钟。
 node --env-file=.env scripts/corescope-bird.ts plan --all
 node --env-file=.env scripts/corescope-bird.ts enable --all
 ```
@@ -81,6 +81,28 @@ node --env-file=.env scripts/corescope-bird.ts enable --all
 operations只允许独立本机5448/corescope数据库，拒绝V2或其他数据库。来源修改使用正式管理员事务和审计；保留原ID、lastTweetId/initializedAt，旧供应商opaque cursor归档。Cookie变化、401或认证403时，更新用户配置后重新auth；更换登录账号必须核验期望身份，不绕过匹配检查。
 
 看资讯：[全部动态](http://127.0.0.1:8780/all)。看状态：[后台来源管理](http://127.0.0.1:8780/admin/sources)。长期打开的公开页面需刷新/导航读取新数据。退出Codex或关闭启动窗口后，Windows托管服务继续运行；电脑重启/注销后仍需手动启动。
+
+## 抓新与历史独立调度（2026-11-29修正）
+
+同日只读核查发现正式174个Bird账号均仍使用旧容量规划的1440分钟间隔；24小时1346个成功页中1193页在续历史，来源“最近成功”不代表首页已刷新。续页结束再加完整1440分钟，还会把下次首页推迟到最后续页完成后的次日。该问题不通过提高分数、重开文章或清除历史游标解决。
+
+本次实现将下一次抓新锚定为 `lastTopAt + interval_minutes`，历史有未读页时仍可5分钟后继续，两者取较早时刻。历史结束不重置抓新时钟。到期首页先排，其他时间按旧读取时间公平补历史；原游标、供应商切换/超窗缺口、身份、来源参与方式、全文许可和发布门槛保持。抓新仍只接收本账号原帖，回复和转帖规则不变。
+
+正常定时任务在现有 `sources.fetch` 队列中携带Bird调度标记，完成后在相同worker中只续排一个后继；忽略的仅是本次刚完成、尚未由pg-boss结算的job ID。profile租约仍保证CLI互斥。被跳过的任务不立即自续，退出中的worker不自续；一分钟定时器负责后续恢复。失败任务仍按原失败时钟退避，共享冷却会挡住同profile，其他可用profile可以继续。未收到/unknown回执不清除、不换identity绕过、不额外重放。
+
+取消次数预算后仍遵守真实上游冷却、认证验证和回执；`budgets.enabled=false`时保留的1/10/120数字不会阻断。该调度修正没有改变任何预算开关，也没有约束或调整BirdClaw的采集。
+
+既有正式账号的旧1440分钟须显式调整，不运行会重写路由的 `enable`：先部署含本修正的worker，再生成本地可审阅计划。以下命令不直接发X或模型请求，只调整原正常队列后续的到期时间；后台恢复后正常任务会真实采集。
+
+```powershell
+node --env-file=.env scripts/corescope-bird.ts refresh-plan --all
+# 查看私有 .data/bird/operations-refresh-plan.json：逐源版本、抓新到期、历史页数、下一次到期，不含opaque游标。
+node --env-file=.env scripts/corescope-bird.ts refresh-apply --plan=.data/bird/operations-refresh-plan.json
+```
+
+计划只把启用Bird来源的1440改为180分钟；其他自定义间隔保持。每源通过正式 `updateSource` 的版本CAS，在同一事务写入间隔和下次到期并审计，配置/游标/缺口不改，不触发路由切换、文章重评或重新发布。当前正在运行的旧间隔任务若与调整竞争，会安全保留已收到回执而不提交旧时钟。并发版本变化返回conflict，由新计划单独复核剩余来源；不强制覆盖。重复应用已完成的同一计划为unchanged，不再改next_fetch_at或增加审计。既有受管升级账本读取该管理员审计后保护新间隔，旧1440源包也不能覆盖回去。
+
+180分钟是抓新的目标节奏，不是完整历史覆盖承诺。应分别验收 `lastTopAt`、实际Bird回执、新帖身份入库、自然发布及热度结算；旧partial/unknown缺口在缺少真实补齐证据时继续保留。
 
 ## 完整性及故障边界
 

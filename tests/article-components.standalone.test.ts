@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as cheerio from "cheerio";
-import { readable } from "@aihot/backend/content/extract";
+import { pageRules, readable } from "@aihot/backend/content/extract";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { bodyToMarkdown } from "@aihot/backend/content/markdown";
 import { shield, unshield } from "@aihot/backend/editorial/translate";
@@ -27,6 +27,33 @@ const extract = (content: string) => {
   return body;
 };
 const prompt = (attributes = "") => `<div class="not-prose" ${attributes}><div><div class="prompt-scroll-frame"><div class="prompt-scroll prompt-scroll--header-actions"><div class="prompt-scroll__content whitespace-pre-wrap">Review &lt;files&gt; &amp; preserve spelling.\n  Keep this indentation.</div></div></div><div class="prompt-actions"><span data-prompt-model="true">Model A</span><button>Copy prompt</button><script>untrusted()</script></div></div></div>`;
+
+test("an approved aggregation permalink reads only its named main report, without other news or discussion", () => {
+  const report = (id: string, text: string) => `<div class="clus"><a name="a${id}"></a><div class="itc1"><div class="itc2" id="${id}"><div class="item"><cite>Publisher byline</cite><div class="ii"><strong><a class="ourh" href="https://publisher.example/report">${text}</a></strong><p>${prose}</p></div><div class="di">UNRELATED_DISCUSSION ${prose}</div></div></div></div></div>`;
+  const html = `<html><head><meta property="article:published_time" content="2026-11-29T13:00:00Z"><meta property="og:image" content="https://example.org/roundup-cover.jpg"></head><body>${report("261129p8", "TARGET_HEADLINE")}${report("261129p7", "OTHER_NEWS")}</body></html>`;
+  const rules = pageRules({ preserveUrlFragment: true });
+  const body = readable(html, "https://www.techmeme.com/261129/p8#a261129p8", rules);
+  assert.ok(body);
+  assert.equal(body.via, "structured");
+  assert.match(body.text, /TARGET_HEADLINE/);
+  assert.doesNotMatch(body.text, /OTHER_NEWS|UNRELATED_DISCUSSION|Publisher byline/);
+  assert.equal(body.publishedAt, null, "the roundup's timestamp cannot replace the feed entry's original publication date");
+  assert.equal(body.cover, null);
+  const uppercase = html.replace(/<(\/?)([a-z][a-z0-9]*)/g, (_, slash: string, tag: string) => `<${slash}${tag.toUpperCase()}`)
+    .replace(/\b(class|id|name|href|property|content)=/g, attribute => attribute.toUpperCase());
+  assert.equal(readable(uppercase, "https://www.techmeme.com/261129/p8#a261129p8", rules)?.text, body.text,
+    "the publisher's uppercase HTML attributes have the same meaning as browser HTML");
+  for (const [input, url] of [
+    [html.replace('name="a261129p8"', 'name="gone"'), "https://www.techmeme.com/261129/p8#a261129p8"],
+    [html.replace('name="a261129p7"', 'name="a261129p8"'), "https://www.techmeme.com/261129/p8#a261129p8"],
+    [html.replace('<div class="itc1">', '<a name="a261129p9"></a><div class="itc1">'), "https://www.techmeme.com/261129/p8#a261129p8"],
+    [html, "https://www.techmeme.com/261129/p8#a261129p7"],
+    [html, "https://www.techmeme.com/261129/p8"],
+    [report("261129p8", "Too short").replaceAll(prose, ""), "https://www.techmeme.com/261129/p8#a261129p8"],
+  ]) assert.equal(readable(input!, url!, rules), null, "missing, ambiguous, mismatched or insufficient entry evidence stays unconfirmed");
+  assert.ok(readable(page(`<p>${prose}</p>`), "https://publisher.example/article#section", rules),
+    "other publishers' fragment pages retain normal extraction");
+});
 
 test("custom prompt blocks survive extraction and translation verbatim, without their controls", () => {
   const body = extract(prompt());

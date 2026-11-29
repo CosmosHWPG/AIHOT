@@ -188,15 +188,65 @@ export interface PageRules {
   utcOffset?: string;
   preserve?: PreserveRule[];
   acceptLanguage?: string;
+  /** Keep an approved aggregation entry scoped to its own permalink fragment. */
+  preserveUrlFragment?: boolean;
   /** A source's text alternate, such as a commit's .patch; the article keeps its original URL. */
   bodyUrlSuffix?: string;
 }
 
 export const pageRules = (config: SourceRow["config"]): PageRules =>
-  ({ utcOffset: articleUtcOffset(config), preserve: config.detail?.preserve, acceptLanguage: config.acceptLanguage, bodyUrlSuffix: config.detail?.bodyUrlSuffix });
+  ({ utcOffset: articleUtcOffset(config), preserve: config.detail?.preserve, acceptLanguage: config.acceptLanguage, preserveUrlFragment: config.preserveUrlFragment === true, bodyUrlSuffix: config.detail?.bodyUrlSuffix });
 
 type Doc = ReturnType<typeof parseHTML>["document"];
 type El = NonNullable<ReturnType<Doc["querySelector"]>>;
+
+function techmemeEntryPage(url: string, rules: PageRules): boolean {
+  const target = URL.parse(url);
+  return rules.preserveUrlFragment === true && target?.protocol === "https:"
+    && ["techmeme.com", "www.techmeme.com"].includes(target.hostname);
+}
+
+/** Its permalink still serves the full roundup; only the named entry's main short report is its body. */
+function techmemeEntry(document: Doc, url: string): ExtractedBody | null {
+  const target = new URL(url);
+  const path = /^\/(\d{6})\/p(\d+)\/?$/.exec(target.pathname);
+  if (!path || target.hash !== `#a${path[1]}p${path[2]}`) return null;
+  // This publisher emits NAME/CLASS/ID in uppercase. The HTML parser retains their case,
+  // while browser HTML treats attribute names case-insensitively. Conflicting aliases are no proof.
+  for (const el of document.querySelectorAll("*")) for (const attr of Array.from(el.attributes as ArrayLike<{ name: string; value: string }>)) {
+    const name = attr.name.toLowerCase();
+    if (name === attr.name) continue;
+    if (el.hasAttribute(name) && el.getAttribute(name) !== attr.value) return null;
+    el.removeAttribute(attr.name);
+    el.setAttribute(name, attr.value);
+  }
+  const id = `${path[1]}p${path[2]}`;
+  const anchors = [...document.querySelectorAll("a[name]")].filter(el => el.getAttribute("name") === `a${id}`);
+  if (anchors.length !== 1) return null;
+  const cluster = anchors[0]!.parentElement;
+  if (cluster?.localName !== "div" || !cluster.classList.contains("clus")
+    || [...cluster.querySelectorAll("a[name]")].filter(el => /^a\d{6}p\d+$/.test(el.getAttribute("name") ?? "")).length !== 1) return null;
+  const wrappers = [...cluster.children].filter(el => el.localName === "div" && el.classList.contains("itc1"));
+  if (wrappers.length !== 1) return null;
+  const entries = [...wrappers[0]!.children].filter(el => el.localName === "div" && el.id === id && el.classList.contains("itc2"));
+  if (entries.length !== 1) return null;
+  const items = [...entries[0]!.children].filter(el => el.classList.contains("item"));
+  if (items.length !== 1) return null;
+  const reports = [...items[0]!.children].filter(el => el.classList.contains("ii"));
+  if (reports.length !== 1 || reports[0]!.querySelectorAll("a.ourh").length !== 1) return null;
+  const report = reports[0]!.cloneNode(true) as El;
+  for (const hidden of report.querySelectorAll('script,style,[hidden],[aria-hidden="true"]')) hidden.remove();
+  const html = trimTrailingChrome(sanitizeBody(report.outerHTML, url));
+  const text = stripTags(html);
+  if (text.length < MIN_BODY_CHARS) return null;
+  try { assertPageContent("", text); }
+  catch (error) {
+    if (error instanceof UnavailablePageError) return null;
+    throw error;
+  }
+  // The roundup's date and cover belong to the page, not to this entry or the publisher it links.
+  return { html, text, images: [], via: "structured", publishedAt: null, publicationTime: null, cover: null };
+}
 
 /** Text of an element as a reader sees it: without scripts, styles and parts hidden from assistive technology. */
 function shownText(el: El): string {
@@ -766,6 +816,7 @@ function dropLayoutClasses(document: Doc) {
 /** readable() on a page already parsed and checked (contentDocument). Readability changes the document. */
 export function readableDocument(document: Doc, url: string, rules: PageRules = {}): ExtractedBody | null {
   if (isVideoPageUrl(url)) return null;
+  if (techmemeEntryPage(url, rules)) return techmemeEntry(document, url);
   const date = pagePublicationDate(document, rules.utcOffset);
   const declared = declaredCover(document, url);
   try {
@@ -836,8 +887,10 @@ async function extractPageFromUrl(url: string, subject: string, rules: PageRules
     const res = await guardedFetch(target.href, { headers: languageHeaders(rules.acceptLanguage), timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 });
     if (isVideoPageUrl(res.url)) return null;
     if (isSignInRedirect(url, res.url)) return null;
+    if (techmemeEntryPage(url, rules) && (!techmemeEntryPage(res.url, rules) || new URL(res.url).pathname !== target.pathname || new URL(res.url).hash !== target.hash)) return null;
     const type = res.headers.get("content-type") ?? "";
     if (res.status === 200 && /^(?:text\/plain|text\/markdown|text\/x-(?:diff|patch))\b/i.test(type)) {
+      if (techmemeEntryPage(url, rules)) return null;
       const text = res.text().trim();
       if (text.length < MIN_BODY_CHARS) return null;
       assertPageContent("", text);
@@ -852,6 +905,7 @@ async function extractPageFromUrl(url: string, subject: string, rules: PageRules
   }
   // Outside the page's read: a failure of the store while checking the cover is no unreadable page.
   if (read) return { ...read.body, cover: await articleCover(read.body.cover ?? null, url, read.pageUrl, opts.sourceId) };
+  if (techmemeEntryPage(url, rules)) return null;
   if (opts.paidFallback === false) return null;
   try {
     // The rendered text carries none of the page's metadata, so a body read this way has no cover.
@@ -892,6 +946,7 @@ async function extractAuditedUrl(url: string, opts: AuditedUrlOptions): Promise<
   try {
     const res = await guardedFetch(target.href, { headers: languageHeaders(opts.rules?.acceptLanguage), timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 });
     if (isSignInRedirect(url, res.url) || isVideoPageUrl(res.url)) return { body: null };
+    if (techmemeEntryPage(url, opts.rules ?? {}) && (!techmemeEntryPage(res.url, opts.rules ?? {}) || new URL(res.url).pathname !== target.pathname || new URL(res.url).hash !== target.hash)) return { body: null, reason: "Aggregation entry redirect changed its identity" };
     const type = res.headers.get("content-type") ?? "";
     if (res.status === 200 && /html/.test(type)) {
       const got = readable(res.text(), res.url, opts.rules);
@@ -905,6 +960,7 @@ async function extractAuditedUrl(url: string, opts: AuditedUrlOptions): Promise<
     const cover = await articleCover(read.body.cover ?? null, url, read.pageUrl, opts.sourceId);
     return { body: { ...read.body, cover } };
   }
+  if (techmemeEntryPage(url, opts.rules ?? {})) return { body: null, reason: "The exact aggregation entry was unavailable; whole-page Jina is prohibited" };
   if (articleId) {
     const cached = await cachedJinaFailure(articleId, url);
     if (cached) return cached;

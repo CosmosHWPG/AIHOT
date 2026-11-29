@@ -337,6 +337,13 @@ def merge_supplements(sources: list[dict], source_rows: dict[str, dict], supplem
             if source.get("site_fulltext") or source.get("syndicate_fulltext"):
                 raise ValueError(f"Supplement {source_id} requires a separate fulltext license review")
             initial_backfill_limit = 2
+            if source["kind"] == "rss":
+                aihot = source["config"].get("_aihot", {})
+                if not isinstance(aihot, dict):
+                    raise ValueError(f"Supplement {source_id} has invalid RSS _aihot configuration")
+                initial_backfill_limit = aihot.get("initialBackfillLimit", 2)
+                if type(initial_backfill_limit) is not int or not 1 <= initial_backfill_limit <= 10:
+                    raise ValueError(f"Supplement {source_id} RSS initialBackfillLimit must be an integer between 1 and 10")
             if source["kind"] == "x_search" and source["config"].get("provider") == "bird":
                 # Bird's first round reads one complete page of up to 20 posts.
                 # A smaller import limit must not drop posts and advance its cursor.

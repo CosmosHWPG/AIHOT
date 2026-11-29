@@ -28,6 +28,11 @@ export function normalizeUrl(input: string): string | null {
     u.search = params.toString();
   } else {
     for (const key of [...u.searchParams.keys()]) if (TRACKING_PARAMS.test(key)) u.searchParams.delete(key);
+    // BBC RSS adds these two campaign selectors to its own article links, not to a different post.
+    if (["bbc.co.uk", "bbc.com"].includes(u.hostname) && /^\/news\/articles\/[a-zA-Z0-9]+\/?$/.test(u.pathname)) {
+      u.searchParams.delete("at_medium");
+      u.searchParams.delete("at_campaign");
+    }
     u.searchParams.sort();
   }
   let s = u.toString();

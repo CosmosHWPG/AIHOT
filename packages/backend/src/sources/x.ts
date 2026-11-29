@@ -267,6 +267,7 @@ export interface XFetch extends Omit<XRead, "tweets"> {
   candidates: Candidate[];
   birdCursor?: BirdCursor;
   nextFetchMinutes?: number;
+  nextFetchAt?: string;
 }
 
 export interface BirdBacklog {
@@ -376,9 +377,13 @@ export async function fetchBirdTimeline(source: SourceRow, readPage = birdUserTw
   if (backlog.length || gap) coverage = coverage === "unknown" ? coverage : "partial";
   const birdCursor: BirdCursor = { schemaVersion: 1, observedLastTweetId: lastId, coverage,
     checkedAt: new Date(now).toISOString(), lastTopAt, backlog, ...(gap ? { gap } : {}) };
+  // A completed history page must not start a new full polling interval. The next head read is
+  // anchored to the last head read, independently of how long pagination takes.
+  const headDue = Date.parse(lastTopAt!) + source.interval_minutes * 60_000;
+  const nextFetchAt = new Date(Math.max(now, Math.min(headDue, backlog.length ? now + 5 * 60_000 : Infinity))).toISOString();
   return { candidates: tweets.map(t => tweetToCandidate(t, "bird", accountProfile)), receiptIds: receipts, lastId,
     backlog: [], pages, truncated: coverage !== "complete", backlogPages, dropped, birdCursor,
-    nextFetchMinutes: backlog.length ? Math.min(source.interval_minutes, 5) : source.interval_minutes };
+    nextFetchAt };
 }
 
 /**

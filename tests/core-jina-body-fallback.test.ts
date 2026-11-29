@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from "undici";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
-import { extractArticleBody, extractFromUrl } from "@aihot/backend/content/extract";
+import { extractArticleBody, extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { contentHash, upsertMaterial } from "@aihot/backend/content/materials";
 import { markdownBody } from "@aihot/backend/content/markdown";
 import { stripTags } from "@aihot/backend/lib/text";
@@ -90,6 +90,22 @@ const state = async (id: string) => ({ ...(await sql`SELECT title,excerpt,body_t
   processing_state,processing_attempts,processing_retry_at FROM articles WHERE id=${id}`)[0] });
 const receipts = (id: string) => sql<{ id: number; status: string; attempts: number }[]>`
   SELECT id,status,attempts FROM receipts WHERE service='jina' AND purpose='body_fallback' AND subject=${`article:${id}`} ORDER BY id`;
+
+test("an unavailable aggregation fragment never buys or accepts a whole-page Reader answer", async () => {
+  reset();
+  const url = "https://www.techmeme.com/261129/p8#a261129p8";
+  const { articleId } = await material({ url, excerpt: "The publisher's original RSS entry summary." });
+  const beforeHits = hits;
+  const rules = pageRules({ preserveUrlFragment: true });
+  await withStubbedPublicPage(url, async () => {
+    const result = await extractFromUrl(url, { allowJina: true, subject: `article:${articleId}`, rules });
+    assert.equal(result.body, null);
+    assert.match(result.reason ?? "", /exact aggregation entry.*unavailable/i);
+    assert.equal(await extractFromUrl(url, `article:${articleId}`, rules), null);
+  });
+  assert.equal(hits, beforeHits);
+  assert.equal((await receipts(articleId)).length, 0);
+});
 
 test("three Jina budget waits retain the pending body and prior extraction attempts", async () => {
   reset();

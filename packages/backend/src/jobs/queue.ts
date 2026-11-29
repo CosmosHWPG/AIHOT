@@ -21,7 +21,7 @@ export interface JobData {
   "content.extract-body": { articleId: string };
   "events.group": { articleId: string; signalOnly?: boolean; regroup?: boolean; force?: boolean };
   "events.digest": { storyId: number; afterCorrection?: boolean };
-  "sources.fetch": { sourceId: string; force?: boolean };
+  "sources.fetch": { sourceId: string; force?: boolean; birdScheduled?: true };
   "sources.fetch-x": { key: string; sourceIds: string[] };
   "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "notify.selected": { articleId: string; attempt?: number };

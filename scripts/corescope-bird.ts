@@ -1,6 +1,7 @@
 // Local operations share the same source routes, account gate, receipts and publication rules.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { config } from "@aihot/backend/config";
 import { sql, closeDb } from "@aihot/backend/db";
@@ -10,14 +11,75 @@ import { birdConfigurationStatus, birdWhoami, BirdConfigurationError } from "@ai
 import { BudgetExceededError, ProviderRejectedError, completeReceipt } from "@aihot/backend/providers/receipts";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import type { SourceRow } from "@aihot/backend/sources/types";
+import { sha256, stableJson } from "@aihot/backend/lib/ids";
+import { Conflict } from "@aihot/backend/audit";
 
 const command = process.argv[2] ?? "status";
 const args = process.argv.slice(3);
 const actor = "corescope-bird-operations";
 const pilot = ["v2-source-190", "v2-source-3725", "v2-source-186", "corescope-x-rohanpaul-ai", "corescope-x-anthropicai"];
-const dbUrl = new URL(config.databaseUrl);
-if (!["127.0.0.1", "localhost"].includes(dbUrl.hostname) || dbUrl.port !== "5448" || dbUrl.pathname !== "/corescope") {
-  throw new Error("Bird deployment operations require the independent local CoreScope database.");
+
+interface RefreshRow {
+  id: string; version: string; beforeInterval: number; targetInterval: number;
+  lastTopAt: string | null; headDueAt: string; backlogCount: number; nextFetchAt: string;
+}
+export interface BirdRefreshPlan {
+  schemaVersion: 1; createdAt: string; intervalMinutes: 180; rows: RefreshRow[]; planHash: string;
+}
+
+/** A bounded metadata-only plan; no route rewrite, cursor reset, request or budget change. */
+export async function planBirdRefresh(options: { ids?: string[]; now?: Date } = {}): Promise<BirdRefreshPlan> {
+  const now = options.now ?? new Date();
+  const rows = await sql<Array<{ id: string; updated_at: Date; interval_minutes: number; next_fetch_at: Date | null;
+    last_top_at: string | null; backlog_count: number }>>`
+    SELECT id,updated_at,interval_minutes,next_fetch_at,cursor->'bird'->>'lastTopAt' AS last_top_at,
+      CASE WHEN jsonb_typeof(cursor->'bird'->'backlog')='array' THEN jsonb_array_length(cursor->'bird'->'backlog') ELSE 0 END AS backlog_count
+    FROM sources WHERE enabled AND kind='x_search' AND config->>'provider'='bird'
+      AND (${options.ids === undefined} OR id=ANY(${options.ids ?? []}::text[])) ORDER BY id`;
+  const changes = rows.map(row => {
+    const targetInterval = row.interval_minutes === 1440 ? 180 : row.interval_minutes;
+    const lastTop = Date.parse(row.last_top_at ?? "");
+    const due = Number.isFinite(lastTop) ? lastTop + targetInterval * 60_000 : now.getTime();
+    return { id: row.id, version: row.updated_at.toISOString(), beforeInterval: row.interval_minutes, targetInterval,
+      lastTopAt: row.last_top_at, headDueAt: new Date(due).toISOString(), backlogCount: row.backlog_count,
+      nextFetchAt: new Date(Math.max(now.getTime(), Math.min(due, row.next_fetch_at?.getTime() ?? Infinity))).toISOString() };
+  });
+  const plan = { schemaVersion: 1 as const, createdAt: now.toISOString(), intervalMinutes: 180 as const, rows: changes };
+  return { ...plan, planHash: sha256(stableJson(plan)) };
+}
+
+/** Apply exactly the reviewed 1440-minute rows through admin CAS, preserving all other choices. */
+export async function applyBirdRefresh(plan: BirdRefreshPlan) {
+  const { planHash, ...reviewed } = plan;
+  if (plan.schemaVersion !== 1 || plan.intervalMinutes !== 180 || !Array.isArray(plan.rows)
+    || sha256(stableJson(reviewed)) !== planHash || new Set(plan.rows.map(row=>row.id)).size !== plan.rows.length
+    || plan.rows.some(row=> !/^[a-z0-9][a-z0-9-]{2,79}$/.test(row.id) || !Number.isFinite(Date.parse(row.version))
+      || !Number.isFinite(Date.parse(row.nextFetchAt)) || row.targetInterval !== (row.beforeInterval === 1440 ? 180 : row.beforeInterval))) {
+    throw new Error("Invalid or changed Bird refresh plan");
+  }
+  const results = [];
+  for (const row of plan.rows) {
+    if (row.beforeInterval !== 1440) { results.push({ sourceId: row.id, status: "preserved_custom_interval" }); continue; }
+    const [current] = await sql<{ enabled: boolean; kind: string; provider: string; interval_minutes: number; updated_at: Date }[]>`
+      SELECT enabled,kind,config->>'provider' AS provider,interval_minutes,updated_at FROM sources WHERE id=${row.id}`;
+    if (!current || !current.enabled || current.kind !== "x_search" || current.provider !== "bird") {
+      results.push({ sourceId: row.id, status: "preserved_changed_route" }); continue;
+    }
+    if (current.interval_minutes === 180) { results.push({ sourceId: row.id, status: "unchanged" }); continue; }
+    if (current.interval_minutes !== 1440 || current.updated_at.toISOString() !== row.version) {
+      results.push({ sourceId: row.id, status: "conflict" }); continue;
+    }
+    try {
+      const saved = await updateSource(row.id, { version: row.version, patch: { interval_minutes: 180 },
+        reason: `修复 Bird 抓新与历史续页独立调度；只替换旧1440分钟计划；plan:${planHash}` }, actor,
+      { nextFetchAt: new Date(row.nextFetchAt) });
+      results.push({ sourceId: row.id, status: saved ? "updated" : "missing" });
+    } catch (error) {
+      if (!(error instanceof Conflict)) throw error;
+      results.push({ sourceId: row.id, status: "conflict" });
+    }
+  }
+  return { planHash, total: plan.rows.length, updated: results.filter(row=>row.status === "updated").length, results };
 }
 async function targets() {
   const supplied = args.find(a => a.startsWith("--ids="))?.slice(6).split(",").filter(Boolean);
@@ -69,7 +131,7 @@ async function status() {
 async function enable() {
   const rows = await targets();
   const parsed = args.find(a=>a.startsWith("--interval="))?.slice(11);
-  const interval = parsed ? Number(parsed) : args.includes("--all") ? 1440 : 120;
+  const interval = parsed ? Number(parsed) : 180;
   if (!Number.isSafeInteger(interval) || interval < 120 || interval > 1440) throw new Error("Bird rollout interval must be 120–1440 minutes");
   const changes = [];
   for (const snapshot of rows) {
@@ -120,7 +182,12 @@ async function fetch() {
   return { results };
 }
 
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
 try {
+  const dbUrl = new URL(config.databaseUrl);
+  if (!["127.0.0.1", "localhost"].includes(dbUrl.hostname) || dbUrl.port !== "5448" || dbUrl.pathname !== "/corescope") {
+    throw new Error("Bird deployment operations require the independent local CoreScope database.");
+  }
   let result: unknown;
   if (command === "check" || command === "status") result = await status();
   else if (command === "auth") {
@@ -128,8 +195,16 @@ try {
     await sql.begin(tx => completeReceipt(tx, checked.receiptId));
     result = { authenticated: true, receiptId: checked.receiptId, reused: checked.reused };
   } else if (command === "plan" || command === "enable") result = await enable();
+  else if (command === "refresh-plan") {
+    const rows = await targets();
+    result = await planBirdRefresh({ ids: rows.map(row=>row.id) });
+  } else if (command === "refresh-apply") {
+    const file = args.find(arg=>arg.startsWith("--plan="))?.slice(7);
+    if (!file) throw new Error("Review refresh-plan first and supply --plan=path");
+    result = await applyBirdRefresh(JSON.parse(readFileSync(file, "utf8")));
+  }
   else if (command === "fetch") result = await fetch();
-  else throw new Error("Use status, check, auth, plan, enable or fetch; optional --ids=... / --all / --interval=...");
+  else throw new Error("Use status, check, auth, plan, enable, refresh-plan, refresh-apply or fetch");
   mkdirSync(path.join(config.dataDir, "bird"), { recursive: true });
   writeFileSync(path.join(config.dataDir, "bird", `operations-${command}.json`), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
@@ -139,3 +214,4 @@ try {
   console.error(JSON.stringify({ ok: false, error: safe }));
   process.exitCode = 1;
 } finally { await stopBoss(); await closeDb(); }
+}

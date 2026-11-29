@@ -28,7 +28,7 @@ const safeEnvironment = () => ({
 async function removeFixture(directory: string) {
   assert.equal(path.dirname(directory).toLowerCase(), path.resolve(os.tmpdir()).toLowerCase());
   assert.ok(path.basename(directory).startsWith("corescope-recovery-test-"));
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 }
 
 test("child shutdown reaches a top-level watch handler and delivers only once", async () => {
@@ -127,7 +127,11 @@ process.on('SIGTERM',()=>server.close(async()=>{await fs.writeFile('.data/runtim
         const child = await json<{ pid: number }>(path.join(directory, `.data/runtime/${role}.json`));
         let alive = false;
         if (child) { try { process.kill(child.pid, 0); alive = true; } catch {} }
-        if (alive) await eventually(async () => await json(path.join(directory, `.data/runtime/${role}-closed.json`)));
+        if (child && alive) {
+          await eventually(async () => await json(path.join(directory, `.data/runtime/${role}-closed.json`)));
+          // A closed listener/marker can precede process exit; Windows still holds its working directory.
+          await eventually(async () => { try { process.kill(child.pid, 0); return undefined; } catch { return true; } });
+        }
       }
       await removeFixture(directory);
     },

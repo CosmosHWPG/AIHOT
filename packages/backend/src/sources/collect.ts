@@ -361,6 +361,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     let learnedXUserId: string | null = null;
     let nextCursor: Record<string, unknown> = { ...(source.cursor ?? {}) };
     let nextFetchMinutes = source.interval_minutes;
+    let nextFetchAt: Date | null = null;
     let detail: Record<string, unknown> | null = null;
     const d = source.config.detail;
     const rules = detailRulesOf(source);
@@ -393,6 +394,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       else if (x.backlog.length) nextCursor.xBacklog = x.backlog;
       else delete nextCursor.xBacklog;
       nextFetchMinutes = x.nextFetchMinutes ?? source.interval_minutes;
+      nextFetchAt = x.nextFetchAt ? new Date(x.nextFetchAt) : null;
       detail = { provider: xProvider(source), pages: x.pages, truncated: x.truncated,
         backlog: x.birdCursor?.backlog.length ?? x.backlog.length, backlogPages: x.backlogPages, dropped: x.dropped,
         ...(x.birdCursor ? { coverage: x.birdCursor.coverage, gap: x.birdCursor.gap ?? null } : {}) };
@@ -446,7 +448,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     nextCursor.lastOkAt = new Date().toISOString();
     const complete = async (tx: Db) => {
       await recordFetch(tx, sourceId, run!.id, { found, created, detail, cursor: nextCursor });
-      if (source.kind === "x_search") await tx`UPDATE sources SET next_fetch_at=now()+make_interval(mins=>${nextFetchMinutes}) WHERE id=${sourceId}`;
+      if (source.kind === "x_search") await tx`UPDATE sources SET next_fetch_at=coalesce(${nextFetchAt}::timestamptz,now()+make_interval(mins=>${nextFetchMinutes})) WHERE id=${sourceId}`;
       if (learnedXUserId) {
         await tx`UPDATE sources SET config = jsonb_set(config, '{xUserId}', to_jsonb(${learnedXUserId}::text)) WHERE id = ${sourceId} AND config->>'xUserId' IS NULL`;
       }
@@ -455,9 +457,10 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     if (source.kind === "x_search") {
       // Source switches cannot let an older supplier overwrite the new route's position.
       await sql.begin(async tx => {
-        const [current] = await tx<Pick<SourceRow, "kind" | "config" | "cursor" | "enabled">[]>`
-          SELECT kind, config, cursor, enabled FROM sources WHERE id=${sourceId} FOR UPDATE`;
+        const [current] = await tx<Pick<SourceRow, "kind" | "config" | "cursor" | "enabled" | "interval_minutes">[]>`
+          SELECT kind, config, cursor, enabled, interval_minutes FROM sources WHERE id=${sourceId} FOR UPDATE`;
         if (!current || current.kind !== source.kind || current.enabled !== source.enabled
+          || current.interval_minutes !== source.interval_minutes
           || stableJson(current.config) !== stableJson(source.config) || stableJson(current.cursor) !== stableJson(source.cursor)) {
           throw new SourceChangedDuringFetch("source changed during X fetch; the received page was not acknowledged");
         }
@@ -666,9 +669,11 @@ async function scheduleXShards(): Promise<number> {
   return enqueued;
 }
 
-/** One due author per tick, without spending a fetch run on a known account/budget deferral. */
-async function scheduleBirdSource(): Promise<number> {
-  if (!["true", "1"].includes(process.env.BIRD_ENABLED ?? "false")) return 0;
+/** Keep one serialized Bird job ready. A finished worker job may hand off without waiting a minute. */
+export async function scheduleBirdSource(completedJobId?: string): Promise<number> {
+  const kinds = (process.env.COLLECT_KINDS ?? "rss,web_list,json_list,x_search").split(",").map(k=>k.trim());
+  if (shutdownSignal.signal.aborted || process.env.COLLECT_ENABLED !== "true" || !kinds.includes("x_search")
+    || !["true", "1"].includes(process.env.BIRD_ENABLED ?? "false")) return 0;
   return sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('corescope:bird-schedule'))`;
     const [budget] = await tx<{ enabled: boolean; per_minute: number; per_hour: number; per_day: number }[]>`
@@ -684,7 +689,9 @@ async function scheduleBirdSource(): Promise<number> {
     }
     const [queued] = await tx<{ exists: boolean }[]>`SELECT EXISTS(
       SELECT 1 FROM pgboss.job j JOIN sources s ON s.id=j.data->>'sourceId'
-      WHERE j.name=${QUEUES.fetchSource} AND j.state IN ('created','retry','active') AND s.enabled AND s.kind='x_search' AND s.config->>'provider'='bird'
+      WHERE j.name=${QUEUES.fetchSource} AND j.state IN ('created','retry','active')
+        AND (j.id<>${completedJobId ?? null}::uuid OR ${completedJobId ?? null}::uuid IS NULL)
+        AND s.enabled AND s.kind='x_search' AND s.config->>'provider'='bird'
     ) AS exists`;
     if (queued!.exists) return 0;
     const [source] = await tx<{ id: string }[]>`
@@ -693,9 +700,14 @@ async function scheduleBirdSource(): Promise<number> {
       WHERE s.enabled AND s.kind='x_search' AND s.config->>'provider'='bird'
         AND (s.next_fetch_at IS NULL OR s.next_fetch_at<=now()) AND g.verified_at IS NOT NULL
         AND (g.cooldown_until IS NULL OR g.cooldown_until<=now()) AND (g.lease_until IS NULL OR g.lease_until<=now())
-      ORDER BY s.last_ok_at NULLS FIRST,s.next_fetch_at NULLS FIRST,s.id LIMIT 1 FOR UPDATE OF s`;
-    if (!source) return 0;
-    const job = await enqueue(QUEUES.fetchSource, { sourceId: source.id }, { singletonKey: source.id }, tx);
+      ORDER BY CASE WHEN s.cursor->'bird'->>'lastTopAt' IS NULL
+          OR (s.cursor->'bird'->>'lastTopAt')::timestamptz+make_interval(mins=>s.interval_minutes)<=now() THEN 0 ELSE 1 END,
+        CASE WHEN s.cursor->'bird'->>'lastTopAt' IS NULL THEN 'epoch'::timestamptz
+          WHEN (s.cursor->'bird'->>'lastTopAt')::timestamptz+make_interval(mins=>s.interval_minutes)<=now()
+          THEN (s.cursor->'bird'->>'lastTopAt')::timestamptz ELSE NULL END,
+        s.last_ok_at NULLS FIRST,s.next_fetch_at NULLS FIRST,s.id LIMIT 1 FOR UPDATE OF s`;
+    if (!source || shutdownSignal.signal.aborted) return 0;
+    const job = await enqueue(QUEUES.fetchSource, { sourceId: source.id, birdScheduled: true }, { singletonKey: source.id }, tx);
     if (!job) return 0;
     await tx`UPDATE sources SET next_fetch_at=now()+interval '10 minutes' WHERE id=${source.id}`;
     return 1;

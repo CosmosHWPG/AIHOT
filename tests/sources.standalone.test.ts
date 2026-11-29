@@ -376,6 +376,20 @@ test("generic detail metadata does not promote modified or unlabelled time eleme
   assert.equal(published.publishedAt?.toISOString(), "2020-02-15T00:00:00.000Z");
 });
 
+test("the reviewed BBC feed reads the original byline date and refuses a missing original timestamp", async () => {
+  const pack = JSON.parse(readFileSync(new URL("../industry/sources.json", import.meta.url), "utf8"));
+  const configured = pack.sources.find((item: { id: string }) => item.id === "corescope-rss-bbc-technology");
+  const original = "2026-11-28T07:26:06.090Z", updated = "2026-11-28T16:01:09.455Z";
+  const timestamp = `<time data-testid="timestamp" datetime="${original}">28 November 2026</time>`;
+  const html = `<html><head><script type="application/ld+json">{"@type":"ReportageNewsArticle","datePublished":"${original}","dateModified":"${updated}"}</script></head><body><article><h1>Original report</h1>${timestamp}<time itemprop="dateModified" datetime="${updated}">Updated later</time></article></body></html>`;
+  pages["/bbc-original-date"] = () => html;
+  const got = await fetchDetail(site + "/bbc-original-date", configured, { date: true, title: false, summary: false });
+  assert.equal(got.publishedAt?.toISOString(), original, "RSS update time cannot make an older article new");
+  pages["/bbc-original-date"] = () => html.replace(timestamp, "");
+  const missing = await fetchDetail(site + "/bbc-original-date", configured, { date: true, title: false, summary: false });
+  assert.equal(missing.publishedAt, null, "the authoritative byline must exist; an update or other metadata is no replacement");
+});
+
 test("configured publisher listings retain headlines and real dates after their card markup changes", () => {
   const pack = JSON.parse(readFileSync(new URL("../industry/sources.json", import.meta.url), "utf8"));
   const rows = [

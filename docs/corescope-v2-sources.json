@@ -14396,10 +14396,10 @@
     "v2_duplicate_aliases": 15,
     "upstream_sources": 18,
     "upstream_duplicate_aliases": 9,
-    "upstream_native_rss": 267,
-    "canonical_sources": 735,
-    "enabled_sources": 719,
-    "enabled_native_sources": 599,
+    "upstream_native_rss": 272,
+    "canonical_sources": 740,
+    "enabled_sources": 724,
+    "enabled_native_sources": 604,
     "enabled_bridge_sources": 120,
     "upstream_aliases": [
       {
@@ -14448,7 +14448,7 @@
         "reason": "identical upstream/V2 feed URL including query"
       }
     ],
-    "supplemental_added": 310,
+    "supplemental_added": 315,
     "supplemental_source_ids": [
       "corescope-rss-ithome-com-5479b994",
       "corescope-rss-browser-use-com-b05a52d6",
@@ -14759,7 +14759,12 @@
       "corescope-x-kateclarktweets",
       "corescope-x-edbayes",
       "corescope-x-mark-k",
-      "corescope-x-levelsio"
+      "corescope-x-levelsio",
+      "corescope-rss-bbc-technology",
+      "corescope-rss-9to5mac",
+      "corescope-rss-techmeme",
+      "corescope-rss-siliconangle",
+      "corescope-rss-futurism"
     ],
     "supplemental_aliases": [
       {
