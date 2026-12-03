@@ -1,0 +1,513 @@
+{
+  "schemaVersion": 1,
+  "preparedAt": "2026-11-29T13:04:58.307Z",
+  "status": "deployed-rss-first-run-accepted",
+  "scope": "CoreScope only. Five reviewed RSS sources appended through audited admin commands; the original 748 runtime sources, V2 and BirdClaw were preserved. Bird history acceptance is recorded separately.",
+  "sourcePack": {
+    "before": 735,
+    "after": 740,
+    "enabled": 724,
+    "disabled": 16
+  },
+  "runtimeBaseline": {
+    "sources": 748,
+    "expectedAfterOnlyFiveCreates": 753,
+    "note": "13 existing runtime-only source differences from the 735-entry canonical pack are preserved; do not overwrite runtime from the full pack."
+  },
+  "sources": [
+    {
+      "source": {
+        "id": "corescope-rss-bbc-technology",
+        "name": "BBC Technology",
+        "kind": "rss",
+        "config": {
+          "feedUrl": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+          "sortByPublishedAt": true,
+          "_aihot": {
+            "initialBackfillLimit": 10
+          },
+          "detail": {
+            "maxFetches": 10,
+            "publishedAtSelector": "time[data-testid=\"timestamp\"][datetime]",
+            "publishedAtAuthoritative": true,
+            "requirePublishedAt": true
+          }
+        },
+        "tier": "T2",
+        "first_party": false,
+        "owner_entity_id": null,
+        "signal_group_id": "publisher:bbc",
+        "participation_mode": "editorial",
+        "interval_minutes": 60,
+        "tags": [
+          "AI",
+          "科技媒体",
+          "20261129核查补齐"
+        ],
+        "site_fulltext": false,
+        "syndicate_fulltext": false,
+        "enabled": true
+      },
+      "verification": {
+        "status": "verified",
+        "checkedAt": "2026-11-29T12:50:49.328Z",
+        "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "httpStatus": 200,
+        "itemCount": 21,
+        "datedItems": 21,
+        "feedTitle": "BBC News",
+        "publisherUrl": "https://www.bbc.co.uk/news/technology",
+        "latestPublishedAt": "2026-11-28T16:01:09.000Z",
+        "samples": [
+          {
+            "title": "Pensions and benefits services still down after 'cyber incident'",
+            "url": "https://www.bbc.co.uk/news/articles/cm1wrgqyq4d8o?at_medium=RSS&at_campaign=rss",
+            "publishedAt": "2026-11-28T16:01:09.000Z"
+          },
+          {
+            "title": "OpenAI counter-sues Apple over alleged theft of trade secrets",
+            "url": "https://www.bbc.co.uk/news/articles/cm15ekqvlezeo?at_medium=RSS&at_campaign=rss",
+            "publishedAt": "2026-11-28T11:35:34.000Z"
+          }
+        ],
+        "contentFields": {
+          "encodedOrAtomContentEntries": 0,
+          "descriptionOrSummaryEntries": 21,
+          "maxEncodedTextChars": 0,
+          "maxDescriptionTextChars": 155
+        },
+        "scope": "Public RSS response and pure XML parsing through the formal CoreScope guardedFetch and existing egress; one request, no collector/database/model/paid fallback call. Production collection, ingestion and publication are separate.",
+        "evidenceFile": ".data/qa/hot-gap-20261129/feed-feasibility.json",
+        "publicEvidenceFile": "docs/corescope-source-expansion-20261129.json",
+        "collectorConfigOrigin": "Independent public publisher feed reconstruction; upstream tooltip does not expose private collector configuration or participation mode.",
+        "limitations": [
+          "T2/editorial keeps existing domain prescreen, scoring and publication gates. Non-AI/telecom articles may be filtered.",
+          "Public fulltext licenses remain false. RSS content/description is handled only by existing body rules; a field or length is not new fulltext permission.",
+          "BBC RSS pubDate can be its update time. New source uses the original article timestamp as authoritative; missing original time stays outside admission rather than becoming a new article."
+        ],
+        "publicationDateVerification": {
+          "checkedAt": "2026-11-29T13:39:13.200Z",
+          "url": "https://www.bbc.co.uk/news/articles/cm1wrgqyq4d8o?at_medium=RSS&at_campaign=rss",
+          "rssPubDate": "2026-11-28T16:01:09.000Z",
+          "datePublished": "2026-11-28T07:26:06.090Z",
+          "dateModified": "2026-11-28T16:01:09.455Z",
+          "visibleOriginalTimeSelector": "time[data-testid=\"timestamp\"][datetime]",
+          "evidenceFile": ".data/qa/hot-gap-20261129/bbc-publication-date-inspection.json",
+          "contract": "RSS pubDate matches modification time; require the original article timestamp before intake. Missing original timestamp cannot be replaced by feed/update/other metadata."
+        },
+        "identityVerification": {
+          "scope": "Publisher/path-scoped URL identity correction for new BBC intake; no old material rewrite or domain aliasing.",
+          "stripOnly": [
+            "at_medium",
+            "at_campaign"
+          ],
+          "hosts": [
+            "bbc.co.uk",
+            "bbc.com"
+          ],
+          "articlePath": "/news/articles/<alphanumeric-id>",
+          "otherParameters": "preserved",
+          "bbcEditions": "distinct",
+          "existingHistoricalBbcArticles": 20,
+          "existingTrackedHistoricalBbcArticles": 0,
+          "historicalMigrationRequired": false,
+          "evidenceFile": ".data/qa/freshness-repair-20261129/bbc-identities-before.json"
+        }
+      }
+    },
+    {
+      "source": {
+        "id": "corescope-rss-9to5mac",
+        "name": "9to5Mac",
+        "kind": "rss",
+        "config": {
+          "feedUrl": "https://9to5mac.com/feed/",
+          "sortByPublishedAt": true,
+          "_aihot": {
+            "initialBackfillLimit": 10
+          }
+        },
+        "tier": "T2",
+        "first_party": false,
+        "owner_entity_id": null,
+        "signal_group_id": "publisher:9to5mac.com",
+        "participation_mode": "editorial",
+        "interval_minutes": 60,
+        "tags": [
+          "AI",
+          "科技媒体",
+          "20261129核查补齐"
+        ],
+        "site_fulltext": false,
+        "syndicate_fulltext": false,
+        "enabled": true
+      },
+      "verification": {
+        "status": "verified",
+        "checkedAt": "2026-11-29T12:50:49.281Z",
+        "url": "https://9to5mac.com/feed/",
+        "httpStatus": 200,
+        "itemCount": 100,
+        "datedItems": 100,
+        "feedTitle": "9to5Mac",
+        "publisherUrl": "https://9to5mac.com/",
+        "latestPublishedAt": "2026-11-28T23:42:46.000Z",
+        "samples": [
+          {
+            "title": "BMW explains why it’s skipping CarPlay Ultra",
+            "url": "https://9to5mac.com/2026/11/28/bmw-carplay-ultra-support/",
+            "publishedAt": "2026-11-28T23:42:46.000Z"
+          },
+          {
+            "title": "Anker’s 10K MagGo 2 Pro with 25W MagSafe and kickstand is discounted for Black Friday",
+            "url": "https://9to5mac.com/2026/11/28/anker-maggo-2-pro-25w-magsafe-battery-for-iphone-black-friday/",
+            "publishedAt": "2026-11-28T22:42:16.000Z"
+          }
+        ],
+        "contentFields": {
+          "encodedOrAtomContentEntries": 0,
+          "descriptionOrSummaryEntries": 100,
+          "maxEncodedTextChars": 0,
+          "maxDescriptionTextChars": 1667
+        },
+        "scope": "Public RSS response and pure XML parsing through the formal CoreScope guardedFetch and existing egress; one request, no collector/database/model/paid fallback call. Production collection, ingestion and publication are separate.",
+        "evidenceFile": ".data/qa/hot-gap-20261129/feed-feasibility.json",
+        "publicEvidenceFile": "docs/corescope-source-expansion-20261129.json",
+        "collectorConfigOrigin": "Independent public publisher feed reconstruction; upstream tooltip does not expose private collector configuration or participation mode.",
+        "limitations": [
+          "T2/editorial keeps existing domain prescreen, scoring and publication gates. Non-AI/telecom articles may be filtered.",
+          "Public fulltext licenses remain false. RSS content/description is handled only by existing body rules; a field or length is not new fulltext permission."
+        ]
+      }
+    },
+    {
+      "source": {
+        "id": "corescope-rss-techmeme",
+        "name": "Techmeme",
+        "kind": "rss",
+        "config": {
+          "feedUrl": "https://www.techmeme.com/feed.xml",
+          "sortByPublishedAt": true,
+          "_aihot": {
+            "initialBackfillLimit": 10
+          },
+          "preserveUrlFragment": true,
+          "allowUrlPrefixes": [
+            "https://www.techmeme.com/",
+            "https://techmeme.com/"
+          ]
+        },
+        "tier": "T2",
+        "first_party": false,
+        "owner_entity_id": null,
+        "signal_group_id": "publisher:techmeme.com",
+        "participation_mode": "editorial",
+        "interval_minutes": 60,
+        "tags": [
+          "AI",
+          "科技媒体",
+          "20261129核查补齐"
+        ],
+        "site_fulltext": false,
+        "syndicate_fulltext": false,
+        "enabled": true
+      },
+      "verification": {
+        "status": "verified",
+        "checkedAt": "2026-11-29T12:50:51.168Z",
+        "url": "https://www.techmeme.com/feed.xml",
+        "httpStatus": 200,
+        "itemCount": 15,
+        "datedItems": 15,
+        "feedTitle": "Techmeme",
+        "publisherUrl": "https://www.techmeme.com/",
+        "latestPublishedAt": "2026-11-29T12:01:38.000Z",
+        "samples": [
+          {
+            "title": "The oil and gas industry's AI adoption is accelerating automation, helping companies reduce team sizes and replace workers in some of the most dangerous jobs (Stephanie Findlay/Financial Times)",
+            "url": "https://www.techmeme.com/261129/p8#a261129p8",
+            "publishedAt": "2026-11-29T12:01:38.000Z"
+          },
+          {
+            "title": "At Russia's AI Journey conference, Putin pushed for AI in \"all spheres of the economy and people's lives\", but labor shortages and war undercut Russia's AI aims (Ivan Nechepurenko/New York Times)",
+            "url": "https://www.techmeme.com/261129/p7#a261129p7",
+            "publishedAt": "2026-11-29T07:00:01.000Z"
+          }
+        ],
+        "contentFields": {
+          "encodedOrAtomContentEntries": 0,
+          "descriptionOrSummaryEntries": 15,
+          "maxEncodedTextChars": 0,
+          "maxDescriptionTextChars": 361
+        },
+        "scope": "Public RSS response and pure XML parsing through the formal CoreScope guardedFetch and existing egress; one request, no collector/database/model/paid fallback call. Production collection, ingestion and publication are separate.",
+        "evidenceFile": ".data/qa/hot-gap-20261129/feed-feasibility.json",
+        "publicEvidenceFile": "docs/corescope-source-expansion-20261129.json",
+        "collectorConfigOrigin": "Independent public publisher feed reconstruction; upstream tooltip does not expose private collector configuration or participation mode.",
+        "limitations": [
+          "T2/editorial keeps existing domain prescreen, scoring and publication gates. Non-AI/telecom articles may be filtered.",
+          "Public fulltext licenses remain false. RSS content/description is handled only by existing body rules; a field or length is not new fulltext permission.",
+          "Techmeme remains one aggregator signal group, not multiple linked publishers. Only exact https Techmeme permalink anchors are admitted; its .ii main report is extracted without other news, discussion, page-wide time or cover. Missing/ambiguous/short entry evidence stays unconfirmed and never falls back to whole-page Jina."
+        ],
+        "bodyVerification": {
+          "scope": "Offline pure before/after parsing of one public page fetched once through formal guardedFetch; no model or paid calls.",
+          "checkedAt": "2026-11-29T13:15:20.114Z",
+          "requestedUrl": "https://www.techmeme.com/261129/p8#a261129p8",
+          "pageEntriesReviewed": 19,
+          "exactEntryBodiesConfirmed": 14,
+          "otherEntryHeadlineLeaksAfter": 0,
+          "remainingUnconfirmed": 5,
+          "evidenceFile": ".data/qa/hot-gap-20261129/techmeme-entry-comparison.json"
+        }
+      }
+    },
+    {
+      "source": {
+        "id": "corescope-rss-siliconangle",
+        "name": "SiliconANGLE",
+        "kind": "rss",
+        "config": {
+          "feedUrl": "https://siliconangle.com/feed/",
+          "sortByPublishedAt": true,
+          "_aihot": {
+            "initialBackfillLimit": 10
+          }
+        },
+        "tier": "T2",
+        "first_party": false,
+        "owner_entity_id": null,
+        "signal_group_id": "publisher:siliconangle.com",
+        "participation_mode": "editorial",
+        "interval_minutes": 60,
+        "tags": [
+          "AI",
+          "科技媒体",
+          "20261129核查补齐"
+        ],
+        "site_fulltext": false,
+        "syndicate_fulltext": false,
+        "enabled": true
+      },
+      "verification": {
+        "status": "verified",
+        "checkedAt": "2026-11-29T12:50:51.296Z",
+        "url": "https://siliconangle.com/feed/",
+        "httpStatus": 200,
+        "itemCount": 30,
+        "datedItems": 30,
+        "feedTitle": "SiliconANGLE",
+        "publisherUrl": "https://siliconangle.com/",
+        "latestPublishedAt": "2026-11-28T17:51:12.000Z",
+        "samples": [
+          {
+            "title": "Predictions 2027 and beyond: Amazon’s Werner Vogels on the human advantage in AI",
+            "url": "https://siliconangle.com/2026/11/28/predictions-2027-and-beyond-amazons-werner-vogels-on-the-human-advantage-in-ai/",
+            "publishedAt": "2026-11-28T17:51:12.000Z"
+          },
+          {
+            "title": "Report links Alice Huang to Chinese firms with smuggled Nvidia chips",
+            "url": "https://siliconangle.com/2026/11/27/report-links-alice-huang-to-chinese-firms-with-smuggled-nvidia-chips/",
+            "publishedAt": "2026-11-28T00:13:33.000Z"
+          }
+        ],
+        "contentFields": {
+          "encodedOrAtomContentEntries": 0,
+          "descriptionOrSummaryEntries": 30,
+          "maxEncodedTextChars": 0,
+          "maxDescriptionTextChars": 564
+        },
+        "scope": "Public RSS response and pure XML parsing through the formal CoreScope guardedFetch and existing egress; one request, no collector/database/model/paid fallback call. Production collection, ingestion and publication are separate.",
+        "evidenceFile": ".data/qa/hot-gap-20261129/feed-feasibility.json",
+        "publicEvidenceFile": "docs/corescope-source-expansion-20261129.json",
+        "collectorConfigOrigin": "Independent public publisher feed reconstruction; upstream tooltip does not expose private collector configuration or participation mode.",
+        "limitations": [
+          "T2/editorial keeps existing domain prescreen, scoring and publication gates. Non-AI/telecom articles may be filtered.",
+          "Public fulltext licenses remain false. RSS content/description is handled only by existing body rules; a field or length is not new fulltext permission."
+        ]
+      }
+    },
+    {
+      "source": {
+        "id": "corescope-rss-futurism",
+        "name": "Futurism",
+        "kind": "rss",
+        "config": {
+          "feedUrl": "https://futurism.com/feed",
+          "sortByPublishedAt": true,
+          "_aihot": {
+            "initialBackfillLimit": 10
+          }
+        },
+        "tier": "T2",
+        "first_party": false,
+        "owner_entity_id": null,
+        "signal_group_id": "publisher:futurism.com",
+        "participation_mode": "editorial",
+        "interval_minutes": 60,
+        "tags": [
+          "AI",
+          "科技媒体",
+          "20261129核查补齐"
+        ],
+        "site_fulltext": false,
+        "syndicate_fulltext": false,
+        "enabled": true
+      },
+      "verification": {
+        "status": "verified",
+        "checkedAt": "2026-11-29T12:50:53.221Z",
+        "url": "https://futurism.com/feed",
+        "httpStatus": 200,
+        "itemCount": 80,
+        "datedItems": 80,
+        "feedTitle": "Futurism",
+        "publisherUrl": "https://futurism.com",
+        "latestPublishedAt": "2026-11-29T12:50:00.000Z",
+        "samples": [
+          {
+            "title": "Cyberpunk Vibes Intensify as Sketchy Solar Arrays Sweep the Nation",
+            "url": "https://futurism.com/science-energy/cyberpunk-diy-balcony-solar-energy-photovoltaic",
+            "publishedAt": "2026-11-29T12:50:00.000Z"
+          },
+          {
+            "title": "ICE Is Spiking Its Use of Flock Cameras to Apprehend Immigrants",
+            "url": "https://futurism.com/future-society/ice-immigration-enforcement-flock-alpr-surveillance-cops",
+            "publishedAt": "2026-11-28T19:52:00.000Z"
+          }
+        ],
+        "contentFields": {
+          "encodedOrAtomContentEntries": 80,
+          "descriptionOrSummaryEntries": 80,
+          "maxEncodedTextChars": 7471,
+          "maxDescriptionTextChars": 296
+        },
+        "scope": "Public RSS response and pure XML parsing through the formal CoreScope guardedFetch and existing egress; one request, no collector/database/model/paid fallback call. Production collection, ingestion and publication are separate.",
+        "evidenceFile": ".data/qa/hot-gap-20261129/feed-feasibility.json",
+        "publicEvidenceFile": "docs/corescope-source-expansion-20261129.json",
+        "collectorConfigOrigin": "Independent public publisher feed reconstruction; upstream tooltip does not expose private collector configuration or participation mode.",
+        "limitations": [
+          "T2/editorial keeps existing domain prescreen, scoring and publication gates. Non-AI/telecom articles may be filtered.",
+          "Public fulltext licenses remain false. RSS content/description is handled only by existing body rules; a field or length is not new fulltext permission."
+        ]
+      }
+    }
+  ],
+  "xPace": {
+    "changedCanonical": 60,
+    "changedSupplement": 60,
+    "fromMinutes": 1440,
+    "toMinutes": 180,
+    "unchangedCanonicalAlready180": 114,
+    "note": "Only existing x_search interval1440 entries change; original180 and all non-X fields remain."
+  },
+  "runtimeAcceptance": {
+    "applicationCommit": "4ba6b3d3df1a4bf749488ee300ed9e18cbf2d0ef",
+    "readyAt": "2026-11-29T21:57:20+08:00",
+    "capturedAt": "2026-11-29T14:07:11.010Z",
+    "sourceCount": 753,
+    "originalSourcesRetained": 748,
+    "sourceProtectedChanges": 0,
+    "foundItems": 246,
+    "newMaterials": 49,
+    "reusedMaterials": 0,
+    "withinProcessingWindow": 37,
+    "currentPublic": 16,
+    "domainBlocked": 21,
+    "outside48h": 12,
+    "failedProcessing": 0,
+    "activeJobs": 0,
+    "fulltextPermissionsChanged": false,
+    "apiBodyExposed": false,
+    "publicSampleContract": "Current revision and analysis alignment plus original link in detail and all-dynamics API/HTML. HTTP 200 on blocked/noindex detail is not public qualification.",
+    "sources": [
+      {
+        "id": "corescope-rss-9to5mac",
+        "name": "9to5Mac",
+        "runId": "488756",
+        "status": "ok",
+        "found": 100,
+        "created": 10,
+        "associated": 10,
+        "reused": 0,
+        "within48h": 10,
+        "currentPublic": 0,
+        "domainBlocked": 10,
+        "outside48h": 0,
+        "failedProcessing": 0,
+        "activeJobs": 0
+      },
+      {
+        "id": "corescope-rss-bbc-technology",
+        "name": "BBC Technology",
+        "runId": "488758",
+        "status": "ok",
+        "found": 21,
+        "created": 9,
+        "associated": 9,
+        "reused": 0,
+        "within48h": 3,
+        "currentPublic": 3,
+        "domainBlocked": 0,
+        "outside48h": 6,
+        "failedProcessing": 0,
+        "activeJobs": 0
+      },
+      {
+        "id": "corescope-rss-futurism",
+        "name": "Futurism",
+        "runId": "488762",
+        "status": "ok",
+        "found": 80,
+        "created": 10,
+        "associated": 10,
+        "reused": 0,
+        "within48h": 10,
+        "currentPublic": 4,
+        "domainBlocked": 6,
+        "outside48h": 0,
+        "failedProcessing": 0,
+        "activeJobs": 0
+      },
+      {
+        "id": "corescope-rss-siliconangle",
+        "name": "SiliconANGLE",
+        "runId": "488761",
+        "status": "ok",
+        "found": 30,
+        "created": 10,
+        "associated": 10,
+        "reused": 0,
+        "within48h": 4,
+        "currentPublic": 4,
+        "domainBlocked": 0,
+        "outside48h": 6,
+        "failedProcessing": 0,
+        "activeJobs": 0
+      },
+      {
+        "id": "corescope-rss-techmeme",
+        "name": "Techmeme",
+        "runId": "488757",
+        "status": "ok",
+        "found": 15,
+        "created": 10,
+        "associated": 10,
+        "reused": 0,
+        "within48h": 10,
+        "currentPublic": 5,
+        "domainBlocked": 5,
+        "outside48h": 0,
+        "failedProcessing": 0,
+        "activeJobs": 0
+      }
+    ],
+    "limitations": [
+      "The first ten 9to5Mac articles were excluded by existing domain rules, so this source has no natural public sample in this batch.",
+      "Twelve BBC/SiliconANGLE articles have real dates outside the 48-hour processing window and retain their original state. No time-window bypass was used.",
+      "BBC performed ten successful detail reads and admitted nine materials. Time-admission is inferred from code and counts; no per-item rejection record exists to prove the omitted URL or its exact reason.",
+      "First-run limits do not establish full feed or historical coverage."
+    ],
+    "evidenceDirectory": ".data/qa/freshness-repair-20261129/",
+    "report": "docs/CORESCOPE_FRESHNESS_REPAIR_20261129.md"
+  }
+}
