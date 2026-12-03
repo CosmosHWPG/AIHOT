@@ -111,9 +111,29 @@ function Get-NativeProcessSnapshot([int]$ProcessId) {
     } finally { if ($process) { $process.Dispose() } }
 }
 
-function Get-OwnedProcessProbe($Record, [string]$ExpectedEntry) {
+function Get-WindowsBootTime {
+    try {
+        $boot = (Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3 -ErrorAction Stop).LastBootUpTime
+        if (-not $boot) { return $null }
+        $bootTime = [DateTimeOffset]$boot
+        if ($bootTime -gt [DateTimeOffset]::UtcNow.AddSeconds(5)) { return $null }
+        return $bootTime
+    } catch { return $null }
+}
+
+function Get-OwnedProcessProbe($Record, [string]$ExpectedEntry, $BootTime = $null) {
     if (-not $Record -or -not $Record.pid -or -not $Record.startedAt -or $Record.entry -ne $ExpectedEntry) {
         return @{ status = 'unknown'; pid = 0; reason = 'incomplete_identity' }
+    }
+    if ($BootTime) {
+        try {
+            $started = [DateTimeOffset]::Parse($Record.startedAt)
+            # A process from a previous Windows boot cannot survive this boot. Do not inspect or
+            # adopt a different process that may now have its PID; keep the five-second margin.
+            if ($started -lt ([DateTimeOffset]$BootTime).AddSeconds(-5)) {
+                return @{ status = 'exited'; pid = [int]$Record.pid; reason = 'previous_windows_boot' }
+            }
+        } catch { return @{ status = 'unknown'; pid = [int]$Record.pid; reason = 'invalid_creation_time' } }
     }
     $snapshot = Get-NativeProcessSnapshot ([int]$Record.pid)
     if ($snapshot.status -ne 'alive') { return $snapshot }
@@ -1086,7 +1106,7 @@ function Get-HostedRecoveryPermit {
     return @{ allowed = $true; delaySeconds = @(5,15,45)[$attempts.Count - 1] }
 }
 
-function Wait-OwnedApplicationsDrained {
+function Wait-OwnedApplicationsDrained($BootTime = $null) {
     $deadline = [DateTimeOffset]::Now.AddMilliseconds($StopTiming.controlWaitMs)
     do {
         if (Test-HostedStopRequest $script:HostReceipt) { return $false }
@@ -1097,7 +1117,7 @@ function Wait-OwnedApplicationsDrained {
             foreach ($property in $saved.children.PSObject.Properties) {
                 $record = $property.Value
                 if ($record) {
-                    $probe = Get-OwnedProcessProbe $record $record.entry
+                    $probe = Get-OwnedProcessProbe $record $record.entry $BootTime
                     if ($probe.status -eq 'unknown') { throw 'Application identity is temporarily unknown; recovery will retry without killing it.' }
                     if ($probe.status -eq 'alive') { $remaining = $true }
                 }
@@ -1150,17 +1170,22 @@ function Repair-HostedResources($Liveness) {
     Write-Stage 'host-running' 'CoreScope recovered and passed its database-backed readiness checks.'
 }
 
-function Adopt-PreviousHostedResources($Previous) {
+function Adopt-PreviousHostedResources($Previous, $BootTime = $null) {
     if (-not $Previous) { return }
-    $hostProbe = Get-OwnedProcessProbe $Previous.host $RuntimeScript
+    # Read boot time only for startup adoption, never in the native liveness hot loop. An unavailable
+    # boot timestamp leaves the existing identity checks in force rather than guessing a process died.
+    if (-not $PSBoundParameters.ContainsKey('BootTime')) { $BootTime = Get-WindowsBootTime }
+    $hostProbe = Get-OwnedProcessProbe $Previous.host $RuntimeScript $BootTime
     if ($hostProbe.status -eq 'alive') { throw 'The previous host is still alive; a second host will not take its resources.' }
     if ($hostProbe.status -eq 'unknown') { throw 'Previous host identity is unknown; no process was changed.' }
+    $previousBoot = $hostProbe.reason -eq 'previous_windows_boot'
     $verified = @{}
     foreach ($resource in @(@{name='pg';entry=$PgData}, @{name='supervisor';entry=$SupervisorEntry})) {
         $record = $Previous.($resource.name)
         if (-not $record) { continue }
-        $probe = Get-OwnedProcessProbe $record $resource.entry
+        $probe = Get-OwnedProcessProbe $record $resource.entry $BootTime
         if ($probe.status -eq 'unknown') { throw 'Previous resource identity is unknown; no process was changed.' }
+        if ($probe.reason -eq 'previous_windows_boot') { $previousBoot = $true }
         if ($probe.status -eq 'alive') {
             if (-not (Test-OwnedProcess $record $resource.entry)) { throw 'Previous resource command identity cannot be verified; no process was changed.' }
             if ($resource.name -eq 'pg' -and (Get-OwnedPostgresPid) -ne $record.pid) { throw 'Previous database identity does not match its PID file.' }
@@ -1174,6 +1199,7 @@ function Adopt-PreviousHostedResources($Previous) {
         $script:HostReceipt[$name] = $verified[$name]
         $null = Write-LifecycleAudit 'resource-adopted' 'host-restart' ([int]$verified[$name].pid)
     }
+    if ($previousBoot) { Write-RuntimeLog 'info' 'Previous Windows boot process records were not adopted; existing process identities were preserved.' }
     Save-HostReceipt
 }
 
@@ -1213,7 +1239,8 @@ function Run-HostedRuntime {
         startedAt = [DateTimeOffset]::Now.ToString('o'); updatedAt = ''; status = 'starting'; phase = $script:StartupPhase; instanceId = $instances[0].instanceId
         pg = $null; supervisor = $null; error = $null; intentGeneration = $desired.generation
     }
-    Adopt-PreviousHostedResources $previous
+    $startupBootTime = if ($previous) { Get-WindowsBootTime } else { $null }
+    Adopt-PreviousHostedResources $previous $startupBootTime
     $script:HostReceiptPublished = $true
     Save-HostReceipt
     if (Test-HostedStopRequest $script:HostReceipt) { throw 'Windows host startup was cancelled by Stop.' }
@@ -1223,7 +1250,7 @@ function Run-HostedRuntime {
             Invoke-NodeScript 'scripts/corescope-runtime.ts' @('stop', '--reason', 'recovery', '--request-id', $requestId)
             $script:HostReceipt.supervisor = $null
         }
-        if (-not $script:HostReceipt.supervisor -and -not (Wait-OwnedApplicationsDrained)) { throw 'Windows host startup was cancelled by Stop.' }
+        if (-not $script:HostReceipt.supervisor -and -not (Wait-OwnedApplicationsDrained $startupBootTime)) { throw 'Windows host startup was cancelled by Stop.' }
     }
     if ($HostMode -eq 'Database') { Start-Database }
     else {

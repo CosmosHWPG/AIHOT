@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Probe','Intent','IntentUpdate','IntentGate','OfflineStop','RecoveryPermit','PermitResume','PermitExpired','PermitNewIntent','Repair','Adopt','Task','TaskRepin')][string]$Action,
+    [Parameter(Mandatory=$true)][ValidateSet('Probe','BootProbe','BootUnavailable','BootFuture','BootAdopt','BootDrain','Intent','IntentUpdate','IntentGate','OfflineStop','RecoveryPermit','PermitResume','PermitExpired','PermitNewIntent','Repair','Adopt','Task','TaskRepin')][string]$Action,
     [Parameter(Mandatory=$true)][string]$RuntimeScript,
     [Parameter(Mandatory=$true)][string]$FixtureRoot,
     [Parameter(Mandatory=$true)][string]$NodeExecutable,
@@ -70,6 +70,122 @@ if ($Action -eq 'Probe') {
     $receipt.supervisor = [pscustomobject]@{pid=100;marker='fixture-exited'}
     $missing = Get-HostedLiveness $receipt 'System'
     Write-FixtureResult @{alive=$alive;wmiUnavailable=$wmiUnavailable;wmiCalls=$script:WmiCalls;creationMismatch=$creationMismatch;executableMismatch=$executableMismatch;healthy=$healthy;unknown=$unknown;missing=$missing}
+    exit 0
+}
+
+if ($Action -in @('BootProbe','BootUnavailable','BootFuture')) {
+    $boot = [DateTimeOffset]::UtcNow.AddHours(-1).ToOffset([TimeSpan]::FromHours(8))
+    $script:BootCalls = 0
+    $script:BootUnavailable = $Action -eq 'BootUnavailable'
+    $script:NativeCalls = 0
+    function Get-CimInstance {
+        [CmdletBinding()] param([string]$ClassName,[uint32]$OperationTimeoutSec)
+        if ($ClassName -ne 'Win32_OperatingSystem') { throw 'Unexpected fixture CIM query' }
+        if ($OperationTimeoutSec -ne 3) { throw 'Fixture boot query must keep its bounded timeout' }
+        $script:BootCalls++
+        if ($script:BootUnavailable) { throw 'Fixture boot time unavailable' }
+        $reported = if ($Action -eq 'BootFuture') { [DateTimeOffset]::UtcNow.AddHours(1) } else { $boot }
+        return [pscustomobject]@{LastBootUpTime=$reported.UtcDateTime}
+    }
+    function Get-NativeProcessSnapshot([int]$ProcessId) {
+        $script:NativeCalls++
+        return @{status='unknown';pid=$ProcessId;reason='fixture_native_unavailable'}
+    }
+    $knownBoot = Get-WindowsBootTime
+    $old = @{pid=200;startedAt=$boot.AddMinutes(-20).ToString('o');entry=$PgData}
+    $current = @{pid=200;startedAt=$boot.AddMinutes(1).ToString('o');entry=$PgData}
+    $boundary = @{pid=200;startedAt=$boot.AddSeconds(-1).ToString('o');entry=$PgData}
+    if ($Action -in @('BootUnavailable','BootFuture')) {
+        $first = Get-OwnedProcessProbe $old $PgData $knownBoot
+        $second = Get-OwnedProcessProbe $old $PgData $knownBoot
+        Write-FixtureResult @{first=$first;second=$second;missingBootIsNull=($null -eq $knownBoot);bootCalls=$script:BootCalls;nativeCalls=$script:NativeCalls}
+        exit 0
+    }
+    $oldResult = Get-OwnedProcessProbe $old $PgData $knownBoot
+    $oldAgain = Get-OwnedProcessProbe $old $PgData $knownBoot
+    $oldNativeCalls = $script:NativeCalls
+    $currentResult = Get-OwnedProcessProbe $current $PgData $knownBoot
+    $boundaryResult = Get-OwnedProcessProbe $boundary $PgData $knownBoot
+    $invalid = @{pid=200;startedAt='invalid timestamp';entry=$PgData}
+    $invalidResult = Get-OwnedProcessProbe $invalid $PgData $knownBoot
+    $wrongEntry = @{pid=200;startedAt=$old.startedAt;entry='wrong-fixture-entry'}
+    $wrongEntryResult = Get-OwnedProcessProbe $wrongEntry $PgData $knownBoot
+    Write-FixtureResult @{old=$oldResult;oldAgain=$oldAgain;oldNativeCalls=$oldNativeCalls;current=$currentResult;boundary=$boundaryResult;invalid=$invalidResult;wrongEntry=$wrongEntryResult;bootTime=$knownBoot.ToUniversalTime().ToString('o');expectedBootTime=$boot.ToUniversalTime().ToString('o');bootCalls=$script:BootCalls}
+    exit 0
+}
+
+if ($Action -eq 'BootAdopt') {
+    $boot = [DateTimeOffset]::UtcNow.AddHours(-1).ToOffset([TimeSpan]::FromHours(8))
+    $script:FixtureBoot = $boot
+    $script:BootCalls = 0
+    $script:NativeCalls = 0
+    $script:Saved = $false
+    $script:Adopted = New-Object 'System.Collections.Generic.List[int]'
+    function Get-WindowsBootTime { $script:BootCalls++; return $script:FixtureBoot }
+    function Get-NativeProcessSnapshot([int]$ProcessId) {
+        $script:NativeCalls++
+        return @{status='unknown';pid=$ProcessId;reason='fixture_native_unavailable'}
+    }
+    function Save-HostReceipt { $script:Saved=$true }
+    function Write-LifecycleAudit([string]$Operation,[string]$Reason,[int]$TargetPid) {
+        if ($Operation -eq 'resource-adopted') { $script:Adopted.Add($TargetPid) }
+        return 'fixture-adoption-request'
+    }
+    function Test-OwnedProcess { throw 'Old resources must not reach command verification' }
+    function Get-OwnedPostgresPid { throw 'Old resources must not reach PID-file verification' }
+    function Get-SupervisorState { throw 'Old resources must not reach supervisor verification' }
+    $old = $script:FixtureBoot.AddMinutes(-20).ToString('o')
+    $current = $script:FixtureBoot.AddMinutes(1).ToString('o')
+    $result = @{}
+    foreach ($scenario in @('previousBoot','currentHostUnknown','currentResourceUnknown','bootUnavailable')) {
+        $script:HostReceipt = [ordered]@{pg=$null;supervisor=$null}
+        $script:BootCalls = 0; $script:NativeCalls = 0; $script:Saved=$false; $script:Adopted.Clear()
+        $script:FixtureBoot = $boot
+        $previous = @{host=@{pid=100;startedAt=$old;entry=$RuntimeScript};pg=@{pid=200;startedAt=$old;entry=$PgData};supervisor=@{pid=300;startedAt=$old;entry=$SupervisorEntry}}
+        if ($scenario -eq 'currentHostUnknown') { $previous.host.startedAt=$current }
+        if ($scenario -eq 'currentResourceUnknown') { $previous.supervisor.startedAt=$current }
+        if ($scenario -eq 'bootUnavailable') { $script:FixtureBoot=$null }
+        $rejected = Assert-FixtureFailure { Adopt-PreviousHostedResources $previous }
+        $result[$scenario] = @{rejected=$rejected;saved=$script:Saved;pgPid=$script:HostReceipt.pg.pid;supervisorPid=$script:HostReceipt.supervisor.pid;adopted=@($script:Adopted);nativeCalls=$script:NativeCalls;bootCalls=$script:BootCalls}
+    }
+    Write-FixtureResult $result
+    exit 0
+}
+
+if ($Action -eq 'BootDrain') {
+    $boot = [DateTimeOffset]::UtcNow.AddHours(-1)
+    $StateFile = Join-Path $FixtureRoot 'application-state.json'
+    $StopTiming = @{controlWaitMs=1000}
+    $WebPort = 8780; $ApiPort = 8781
+    $script:HostReceipt = @{nonce=$Nonce}
+    $script:NativeCalls = 0
+    $script:Stopped = $false
+    $script:BusyPort = $false
+    $script:CheckedPorts = New-Object 'System.Collections.Generic.List[int]'
+    function Get-NativeProcessSnapshot([int]$ProcessId) {
+        $script:NativeCalls++
+        return @{status='unknown';pid=$ProcessId;reason='fixture_native_unavailable'}
+    }
+    function Test-HostedStopRequest { return $script:Stopped }
+    function Assert-PortFree([int]$Port) {
+        $script:CheckedPorts.Add($Port)
+        if ($script:BusyPort) { throw 'Fixture port belongs to an unrelated live process' }
+    }
+    $result = @{}
+    foreach ($scenario in @('previousBoot','currentResourceUnknown','bootUnavailable','busyPort','cancelled')) {
+        $old = $boot.AddMinutes(-20).ToString('o')
+        $current = $boot.AddMinutes(1).ToString('o')
+        $children = [ordered]@{api=@{pid=200;startedAt=$old;entry=(Join-Path $FixtureRoot 'api.mjs')};worker=@{pid=300;startedAt=$old;entry=(Join-Path $FixtureRoot 'worker.mjs')}}
+        if ($scenario -eq 'currentResourceUnknown') { $children.worker.startedAt=$current }
+        [IO.File]::WriteAllText($StateFile,(@{root=$ProjectRoot;children=$children} | ConvertTo-Json -Depth 6))
+        $script:NativeCalls = 0; $script:CheckedPorts.Clear()
+        $script:Stopped = $scenario -eq 'cancelled'; $script:BusyPort = $scenario -eq 'busyPort'
+        $bootEvidence = if ($scenario -eq 'bootUnavailable') {$null} else {$boot}
+        $rejected=$false; $drained=$null
+        try { $drained=Wait-OwnedApplicationsDrained $bootEvidence } catch { $rejected=$true }
+        $result[$scenario] = @{rejected=$rejected;drained=$drained;nativeCalls=$script:NativeCalls;checkedPorts=@($script:CheckedPorts)}
+    }
+    Write-FixtureResult $result
     exit 0
 }
 

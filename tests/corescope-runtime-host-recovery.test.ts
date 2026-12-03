@@ -33,7 +33,7 @@ tick();setInterval(tick,75);
 `);
   return {
     directory, nonce, entry, heartbeat, stop,
-    async run(action: "Probe" | "Intent" | "IntentUpdate" | "IntentGate" | "OfflineStop" | "RecoveryPermit" | "PermitResume" | "PermitExpired" | "PermitNewIntent" | "Repair" | "Adopt" | "Task" | "TaskRepin", fakePid?: number) {
+    async run(action: "Probe" | "BootProbe" | "BootUnavailable" | "BootFuture" | "BootAdopt" | "BootDrain" | "Intent" | "IntentUpdate" | "IntentGate" | "OfflineStop" | "RecoveryPermit" | "PermitResume" | "PermitExpired" | "PermitNewIntent" | "Repair" | "Adopt" | "Task" | "TaskRepin", fakePid?: number) {
       const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", fixtureScript,
         "-Action", action, "-RuntimeScript", runtimeScript, "-FixtureRoot", directory, "-NodeExecutable", process.execPath, "-Nonce", nonce];
       if (fakePid !== undefined) args.push("-FakePid", String(fakePid));
@@ -84,6 +84,90 @@ test("native owned-process monitoring survives WMI failure and keeps unknown dis
     assert.equal(result.missing.status, "missing");
     assert.equal(result.missing.resource, "supervisor");
   } finally { await sandbox.close(child); }
+});
+
+test("a known Windows reboot expires only older valid resource identities without probing reused PIDs", {
+  skip: process.platform !== "win32", timeout: 15_000,
+}, async () => {
+  const sandbox = await fixture();
+  try {
+    const result = await sandbox.run("BootProbe");
+    for (const old of [result.old, result.oldAgain]) {
+      assert.equal(old.status, "exited");
+      assert.equal(old.reason, "previous_windows_boot");
+    }
+    assert.equal(result.oldNativeCalls, 0, "a prior-boot PID may belong to another process now and must not be probed");
+    for (const scenario of ["current", "boundary", "invalid", "wrongEntry"]) {
+      assert.equal(result[scenario].status, "unknown", `${scenario} must not be discarded as a prior-boot process`);
+    }
+    assert.equal(result.bootCalls, 1, "the boot timestamp is read once at startup, never by repeated process probes");
+    assert.equal(Date.parse(result.bootTime), Date.parse(result.expectedBootTime), "boot evidence must retain its absolute time across time zones");
+  } finally { await sandbox.close(); }
+});
+
+test("unavailable Windows boot time retains unknown process protection", {
+  skip: process.platform !== "win32", timeout: 15_000,
+}, async () => {
+  const sandbox = await fixture();
+  try {
+    for (const action of ["BootUnavailable", "BootFuture"] as const) {
+      const result = await sandbox.run(action);
+      assert.equal(result.missingBootIsNull, true);
+      assert.equal(result.first.status, "unknown");
+      assert.equal(result.second.status, "unknown");
+      assert.equal(result.bootCalls, 1);
+      assert.equal(result.nativeCalls, 2, "without trustworthy boot evidence each probe must retain native identity checking");
+    }
+  } finally { await sandbox.close(); }
+});
+
+test("a host can pass prior-boot receipts without adoption while same-boot unknown resources still block startup", {
+  skip: process.platform !== "win32", timeout: 15_000,
+}, async () => {
+  const sandbox = await fixture();
+  try {
+    const result = await sandbox.run("BootAdopt");
+    assert.equal(result.previousBoot.rejected, false);
+    assert.equal(result.previousBoot.saved, true);
+    assert.equal(result.previousBoot.nativeCalls, 0);
+    assert.equal(result.previousBoot.bootCalls, 1);
+    assert.deepEqual(result.previousBoot.adopted, []);
+    assert.equal(result.previousBoot.pgPid, null);
+    assert.equal(result.previousBoot.supervisorPid, null);
+    for (const scenario of ["currentHostUnknown", "currentResourceUnknown", "bootUnavailable"]) {
+      assert.equal(result[scenario].rejected, true, `${scenario} must preserve identity protection`);
+      assert.equal(result[scenario].saved, false);
+      assert.equal(result[scenario].bootCalls, 1);
+      assert.equal(result[scenario].pgPid, null);
+      assert.equal(result[scenario].supervisorPid, null);
+      assert.deepEqual(result[scenario].adopted, []);
+    }
+  } finally { await sandbox.close(); }
+});
+
+test("startup skips only prior-boot children while retaining port ownership and Stop checks", {
+  skip: process.platform !== "win32", timeout: 15_000,
+}, async () => {
+  const sandbox = await fixture();
+  try {
+    const result = await sandbox.run("BootDrain");
+    assert.equal(result.previousBoot.rejected, false);
+    assert.equal(result.previousBoot.drained, true);
+    assert.equal(result.previousBoot.nativeCalls, 0);
+    assert.deepEqual(result.previousBoot.checkedPorts, [8780, 8781]);
+    for (const scenario of ["currentResourceUnknown", "bootUnavailable"]) {
+      assert.equal(result[scenario].rejected, true, `${scenario} cannot authorize replacement applications`);
+      assert.equal(result[scenario].nativeCalls, 1);
+      assert.deepEqual(result[scenario].checkedPorts, []);
+    }
+    assert.equal(result.busyPort.rejected, true, "prior-boot evidence must not let startup take an occupied port");
+    assert.equal(result.busyPort.nativeCalls, 0);
+    assert.deepEqual(result.busyPort.checkedPorts, [8780]);
+    assert.equal(result.cancelled.rejected, false);
+    assert.equal(result.cancelled.drained, false);
+    assert.equal(result.cancelled.nativeCalls, 0);
+    assert.deepEqual(result.cancelled.checkedPorts, []);
+  } finally { await sandbox.close(); }
 });
 
 test("durable stopped intent survives offline and later Start advances its generation without losing other mode", {
