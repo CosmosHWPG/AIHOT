@@ -333,6 +333,12 @@ test("selected identity delays show reader impact, recovery state and the affect
     warning = await finding();
     assert.match(warning!.heals!, /自动/);
     assert.match(warning!.heals!, /30 分钟/);
+    await sql`UPDATE receipts SET request='{"protocol":"responses","unknownRecovery":"manual"}'::jsonb WHERE id=${receipt!.id}`;
+    warning = await finding();
+    assert.match(warning!.heals!, /人工|处理后/, "a Responses unknown needs attention before any automatic release");
+    assert.doesNotMatch(warning!.heals!, /30 分钟/);
+    assert.ok((await runsOverview()).grouping.items.some(item => item.articleId === "group-alert-failed" && item.recovery === "manual"));
+    await sql`UPDATE receipts SET request='{}'::jsonb WHERE id=${receipt!.id}`;
     await sql`INSERT INTO receipt_attempts(receipt_id,service,attempt,status,error)
       VALUES(${receipt!.id},'deepseek',1,'failed','自动放行：结果未知超过 30 分钟，未核对是否计费')`;
     warning = await finding();
