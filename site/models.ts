@@ -7,6 +7,13 @@ export type { ModelPreset } from "@aihot/contracts/site-config";
 
 /** 具名的模型示例（每个要配自己的密钥）。用不上可以删掉。 */
 export const PRESETS: Record<string, ModelPreset> = {
+  // Optional Responses route; existing capabilities stay on their current model until selected.
+  "volcengine-deepseek-v4.1-flash": {
+    service: "llm", get model() { return process.env.VOLCENGINE_MODEL || "volcengine/deepseek-v4.1-flash"; },
+    baseUrlEnv: "VOLCENGINE_BASE_URL", apiKeyEnv: "VOLCENGINE_API_KEY", protocol: "responses",
+    timeoutMs: 300_000, jsonMode: true, vision: false,
+    scoreCall: { temperature: 0.2, maxTokens: 4096, timeoutMs: 300_000 },
+  },
   // GLM 5.3 Flash always reasons; the lowest effort keeps short structured tasks fast.
   "glm-5.3-flash": {
     service: "zhipu", model: "glm-5.3-flash", baseUrlEnv: "ZHIPU_BASE_URL", apiKeyEnv: "ZHIPU_API_KEY",

@@ -4,7 +4,7 @@
 // 2. Before calling, a placeholder row and an attempt row are persisted; budgets count attempts.
 // 3. The raw response is saved before any business write; recovery reuses a received response.
 // 4. A request whose outcome is unknown (timeout after sending, crash mid-flight) is not re-sent by the
-//    caller. ops.recover releases it once after 30 minutes (operations/recover.ts), so a lost answer
+//    caller. Unless marked for manual recovery, ops.recover releases it once after 30 minutes, so a lost answer
 //    costs at most one repeat; after that it waits for the admin. A primary handed to a backup stays
 //    unknown for billing and is not automatically released or sent again.
 import { sql, type Db } from "../db.ts";
@@ -349,7 +349,8 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
   if (claimed.kind === "reuse") return { receiptId: claimed.row.id, response: claimed.row.response, reused: true };
   if (claimed.kind === "busy") throw new ReceiptBusyError(`Receipt ${claimed.row.id} is in flight`);
   if (claimed.kind === "unknown") {
-    throw new ReceiptUnknownError(claimed.row.id, `Receipt ${claimed.row.id} has an unknown outcome; it is released once automatically, then from the admin`);
+    throw new ReceiptUnknownError(claimed.row.id, `Receipt ${claimed.row.id} has an unknown outcome; ${req.requestSummary?.unknownRecovery === "manual"
+      ? "verify its result and billing from the admin before releasing it" : "it is released once automatically, then from the admin"}`);
   }
 
   const { id: receiptId, attemptId } = claimed;

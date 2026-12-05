@@ -1,5 +1,6 @@
 // In-doubt work. A stopped process leaves "pending" receipts and deliveries: they become
-// "unknown" and are never re-sent on their own. An unknown receipt is released once automatically after
+// "unknown" and are never re-sent by an ordinary retry. Unless its request requires manual recovery,
+// an unknown receipt is released once automatically after
 // half an hour without checking the provider's bill, so a lost answer costs at most one repeat; one that
 // turns unknown again waits for an authorized manual release with the actual billing state and a note. A released
 // receipt lets its request call again, and an article that stopped on it goes back to processing.
@@ -44,11 +45,13 @@ export async function releaseReceipt(id: number, input: { billed: boolean | null
  * Unknown receipts older than half an hour, released without checking the provider's bill. A request
  * released this way once and unknown again stays for the admin (the alerts' follow-ups list it).
  * Primaries continued by a backup are not awaiting release: that would revive their old request.
+ * Requests marked for manual recovery are never released here.
  */
 export async function autoReleaseUnknownReceipts(now = Date.now()) {
   const rows = await sql<{ id: number }[]>`
     SELECT r.id FROM receipts r
     WHERE ${awaitingRelease(sql`r`)} AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
+      AND r.request->>'unknownRecovery' IS DISTINCT FROM 'manual'
       AND NOT EXISTS (SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = r.id AND (a.auto_released OR a.error LIKE ${AUTO_RELEASE_NOTE + "%"}))
     ORDER BY r.id LIMIT 200`;
   let released = 0;

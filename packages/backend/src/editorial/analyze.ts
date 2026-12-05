@@ -79,6 +79,7 @@ const SCORE_CALL: Record<string, ScoreCall> = {
   "glm-5.3-flash-selection": { temperature: 1, maxTokens: 65_536, timeoutMs: 180_000 },
 };
 const scoreCall = (model: string): ScoreCall => {
+  if (MODELS[model]?.scoreCall) return MODELS[model]!.scoreCall!;
   // This deployment's DeepSeek route has spent all 1024 tokens on reasoning despite reasoning=false.
   // Leave other models alone; preserve valid prior scores before buying an answer with more room.
   if (model === "default" && MODELS.default!.model === "deepseek/deepseek-v4.1-flash") {

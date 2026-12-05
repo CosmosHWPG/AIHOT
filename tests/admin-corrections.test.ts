@@ -191,3 +191,49 @@ test("contentChain sees provenance audits, isolates selected deliveries, tag ove
   assert.equal(row?.service, "deepseek");
   assert.deepEqual(row?.estimate, { amount: 4, currency: "CNY" });
 });
+
+test("Responses usage with an unreported or invalid cache count is not priced as a cache miss", async () => {
+  const { modelsOverview } = await import("@aihot/backend/admin/models");
+  const service = `responses-pricing-${T}`;
+  const cases: Array<{ name: string; cached?: number | string | boolean | null; actual?: number; expected: number | null }> = [
+    { name: "missing", expected: null },
+    { name: "null", cached: null, expected: null },
+    { name: "string", cached: "500000", expected: null },
+    { name: "boolean", cached: true, expected: null },
+    { name: "negative", cached: -1, expected: null },
+    { name: "fractional", cached: 0.5, expected: null },
+    { name: "overflow", cached: 1e30, expected: null },
+    { name: "reported-zero", cached: 0, expected: 4 },
+    { name: "reported-hit", cached: 500_000, expected: 3.25 },
+    { name: "actual-cost", actual: 7.5, expected: 0 },
+  ];
+  const insert = async (name: string, cached: number | string | boolean | null | undefined, number: number, actual?: number, protocol = "responses") => {
+    const [receipt] = await sql<{ id: number }[]>`INSERT INTO receipts (logical_key, service, purpose, subject, status, request)
+      VALUES (${`cache-pricing:${T}:${name}:${number}`}, ${service}, 'score_article', ${`cache-pricing:${T}:${name}`}, 'received',
+        ${sql.json({ protocol, promptVersion: "cache-pricing-v1" })}) RETURNING id`;
+    await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, origin, usage, cost, currency, cost_basis)
+      VALUES (${receipt!.id}, 1, ${service}, ${name}, 'received', 'live', ${sql.json({
+        input_tokens: 1_000_000, output_tokens: 500_000,
+        prompt_tokens: 1_000_000, completion_tokens: 500_000,
+        ...(cached === undefined ? {} : { input_tokens_details: { cached_tokens: cached } }),
+        // Responses pricing must use the native field even when compatibility fields disagree.
+        prompt_tokens_details: { cached_tokens: 500_000 }, prompt_cache_hit_tokens: 500_000,
+      })}, ${actual ?? null}, ${actual === undefined ? null : "CNY"}, ${actual === undefined ? null : "actual"})`;
+  };
+  for (const item of [...cases, { name: "mixed", expected: null }, { name: "legacy-chat", expected: 3.25 }]) {
+    await sql`INSERT INTO service_prices (service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok)
+      VALUES (${service}, ${item.name}, 'CNY', 2, 0.5, 4)`;
+  }
+  for (const item of cases) await insert(item.name, item.cached, 1, item.actual);
+  await insert("mixed", 500_000, 1);
+  await insert("mixed", undefined, 2);
+  await insert("legacy-chat", undefined, 1, undefined, "chat-completions");
+  const overview = await modelsOverview(1);
+  const usage = overview.capabilities.find(c => c.key === "score")!.usage.filter(row => row.service === service);
+  for (const item of [...cases, { name: "mixed", expected: null }, { name: "legacy-chat", expected: 3.25 }]) {
+    const row = usage.find(row => row.model === item.name);
+    assert.ok(row, item.name);
+    assert.deepEqual(row.estimate, item.expected === null ? null : { amount: item.expected, currency: "CNY" }, item.name);
+    if (item.name === "actual-cost") assert.equal(row.actualCost, 7.5, "a reported actual charge stays visible without a cache count");
+  }
+});

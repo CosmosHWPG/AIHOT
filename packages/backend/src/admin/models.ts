@@ -23,6 +23,8 @@ interface UsageRow {
   tokens_in: string | null;
   /** Prompt tokens served from the provider's cache, among those without a cost of their own. */
   tokens_cached: string | null;
+  /** Responses calls without a price of their own or a reported, usable native cache count. */
+  uncosted_cache_unknown: number;
   tokens_out: string | null;
   /** Of calls without a cost of their own. */
   tokens_in_uncosted: string | null;
@@ -46,9 +48,21 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
              sum((a.usage->>'prompt_tokens')::bigint) AS tokens_in, sum((a.usage->>'completion_tokens')::bigint) AS tokens_out,
              sum((a.usage->>'prompt_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_in_uncosted,
              sum((a.usage->>'completion_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_out_uncosted,
-             sum(coalesce((a.usage->'prompt_tokens_details'->>'cached_tokens')::bigint, (a.usage->>'prompt_cache_hit_tokens')::bigint, 0)) FILTER (WHERE a.cost IS NULL) AS tokens_cached,
+             sum(token_usage.cached_tokens) FILTER (WHERE a.cost IS NULL) AS tokens_cached,
+             count(*) FILTER (WHERE a.cost IS NULL AND r.request->>'protocol' = 'responses'
+               AND token_usage.cached_tokens IS NULL)::int AS uncosted_cache_unknown,
              sum(a.cost) FILTER (WHERE a.cost_basis = 'actual') AS actual_cost, max(a.currency) AS currency
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN r.request->>'protocol' = 'responses' THEN
+          CASE WHEN jsonb_typeof(a.usage->'input_tokens_details'->'cached_tokens') = 'number' THEN
+            CASE WHEN (a.usage->'input_tokens_details'->>'cached_tokens')::numeric BETWEEN 0 AND 9223372036854775807
+              AND trunc((a.usage->'input_tokens_details'->>'cached_tokens')::numeric) = (a.usage->'input_tokens_details'->>'cached_tokens')::numeric
+              THEN (a.usage->'input_tokens_details'->>'cached_tokens')::numeric::bigint END
+          END
+          ELSE coalesce((a.usage->'prompt_tokens_details'->>'cached_tokens')::bigint, (a.usage->>'prompt_cache_hit_tokens')::bigint, 0)
+        END AS cached_tokens
+      ) token_usage
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
       GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC`,
     sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
@@ -63,6 +77,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
   // Cached prompt tokens at the cache price, the rest at the input price; calls that carry their own cost
   // are not estimated again. Match directly on the attempt's recorded service, never by guessing from MODELS.
   const priced = (u: UsageRow) => {
+    if (u.uncosted_cache_unknown > 0) return null;
     const p = prices.find((x) => x.service === u.service && x.model === u.model) ?? prices.find((x) => x.service === u.service && x.model === "");
     if (!p || (!p.input_per_mtok && !p.output_per_mtok)) return null;
     const cached = Number(u.tokens_cached ?? 0);

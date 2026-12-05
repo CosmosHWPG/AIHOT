@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { sql, closeDb } from "@aihot/backend/db";
 import { config } from "@aihot/backend/config";
-import { chatJson } from "@aihot/backend/providers/llm";
+import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { ensureEmbeddings } from "@aihot/backend/providers/embeddings";
 import { completeReceipt } from "@aihot/backend/providers/receipts";
 import { publishArticle } from "@aihot/backend/publication/publish";
@@ -30,6 +30,33 @@ async function configure() {
 
 async function verify() {
   if (!config.modelCallsEnabled) throw new Error("Enable MODEL_CALLS_ENABLED for an explicitly authorized live check.");
+  const chosen = process.argv.slice(3).find(arg => arg.startsWith("--model="))?.slice("--model=".length);
+  if (chosen !== undefined) {
+    if (!MODELS[chosen]) throw new Error("Choose a registered model preset for the route check.");
+    const checks = [];
+    // Stable identities make a repeated command reuse its answers, including an unresolved timeout.
+    // This check never selects a production capability, creates an article or calls embeddings.
+    for (const json of [true, false]) {
+      const reply = await chatJson({ model: chosen, purpose: "corescope.model-route-check",
+        subject: `corescope-route:${chosen}:${json ? "json" : "text"}`,
+        promptVersion: `corescope-route-check-${json ? "json" : "text"}-v1`,
+        system: json ? 'Return exactly one JSON object with ok=true and route="corescope".' : "Return exactly CORE_SCOPE_ROUTE_OK.",
+        user: "验证 CoreScope 独立模型路由。", maxTokens: 2048, json,
+        schema: z.object({ ok: z.literal(true), route: z.literal("corescope") }),
+        ...(!json ? { parse: (content: string) => ({ ok: content.trim() === "CORE_SCOPE_ROUTE_OK", route: "corescope" }) } : {}) });
+      await sql.begin(tx => completeReceipt(tx, reply.receiptId));
+      const usage = reply.usage;
+      const details = usage?.input_tokens_details as { cached_tokens?: unknown } | undefined;
+      const cached = details?.cached_tokens;
+      checks.push({ format: json ? "json" : "text", ok: true, receiptId: reply.receiptId, reused: reply.reused,
+        cachedTokens: typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 ? cached : null });
+    }
+    const result = { checkedAt: new Date().toISOString(), model: chosen, checks, capabilitySwitches: 0, embeddingsCalled: false };
+    await mkdir(config.dataDir, { recursive: true });
+    await writeFile(path.join(config.dataDir, "model-route-verification.json"), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result));
+    return;
+  }
   const reply = await chatJson({ model: "default", purpose: "corescope.model-check", subject: "corescope-local-v1",
     promptVersion: "corescope-model-check-v1", system: "Return one JSON object with ok=true and language=zh. No other fields.",
     user: "验证连接。", schema: z.object({ ok: z.literal(true), language: z.literal("zh") }), maxTokens: 512 });

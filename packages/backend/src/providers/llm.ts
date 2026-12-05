@@ -11,6 +11,7 @@ import { assertAccepted, failureKind, logicalKeyFor, ModelOutputError, ModelUnav
 export { ModelOutputError } from "./receipts.ts";
 import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 import { sql } from "../db.ts";
+import { buildResponsesBody, parseResponsesOutput, ResponsesOutputError } from "./responses.ts";
 
 export interface ModelSpec extends ModelPreset {
   key: string;
@@ -121,10 +122,15 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
   // Never below 512: a smaller cap cut short structured answers down to an empty response (production, 2026-06-19).
   const maxTokens = Math.max(opts.maxTokens ?? 1500, 512) + (spec.reasoningTokens ?? 0);
   const userText = typeof opts.user === "string" ? opts.user : JSON.stringify(opts.user);
+  const responses = spec.protocol === "responses";
+  const wire = responses ? { protocol: "responses", format: spec.jsonMode && opts.json !== false ? "json_object" : "text",
+    endpoint: sha256((credential("models", spec.baseUrlEnv) ?? "").replace(/\/+$/, "")) } : {};
   const request: ReceiptRequest = {
     service: spec.service, model: spec.model, purpose: opts.purpose, subject: opts.subject,
-    identity: { model: spec.model, promptVersion: opts.promptVersion, system: sha256(opts.system), user: sha256(userText), temperature, maxTokens, extra: spec.extra ?? null },
-    requestSummary: { promptVersion: opts.promptVersion, systemHash: sha256(opts.system), userHash: sha256(userText), userChars: userText.length, temperature, maxTokens },
+    identity: { model: spec.model, promptVersion: opts.promptVersion, system: sha256(opts.system), user: sha256(userText),
+      ...(responses ? wire : { temperature }), maxTokens, extra: spec.extra ?? null },
+    requestSummary: { promptVersion: opts.promptVersion, systemHash: sha256(opts.system), userHash: sha256(userText), userChars: userText.length,
+      ...(responses ? { ...wire, unknownRecovery: "manual" } : { temperature }), maxTokens },
     attemptTag: opts.attemptTag,
   };
   return { request, temperature, maxTokens, userText };
@@ -173,11 +179,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   const { request, temperature, maxTokens, userText } = requestFor(opts, spec);
   if (fallbackFor) request.fallbackFor = fallbackFor;
   const extra = spec.extra ?? null;
-  const timeoutMs = opts.timeoutMs ?? (circuit ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
+  const responses = spec.protocol === "responses";
+  const timeoutMs = spec.timeoutMs ?? opts.timeoutMs ?? (circuit ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
   let permit: CircuitPermit;
   const parse = (response: unknown) => {
     const saved = response as { choices?: Array<{ message?: { content?: string } }>; usage?: Record<string, unknown> };
-    const content = saved?.choices?.[0]?.message?.content ?? "";
+    const content = responses ? parseResponsesOutput(response) : saved?.choices?.[0]?.message?.content ?? "";
     return { data: opts.schema.parse(opts.parse ? opts.parse(content) : extractJson(content)), usage: saved?.usage ?? null };
   };
   if (opts.reusePreviousMaxTokens !== undefined) {
@@ -208,7 +215,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       }
     }
   }
-  const body: Record<string, unknown> = {
+  const body: Record<string, unknown> = responses ? buildResponsesBody({ model: spec.model, system: opts.system, user: opts.user,
+    maxTokens, purpose: opts.purpose, promptVersion: opts.promptVersion, json: spec.jsonMode && opts.json !== false }) : {
     model: spec.model,
     messages: [
       // A prompt given as one user message (the title/summary prompts) has no system message.
@@ -229,7 +237,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       let res: Response;
       let text: string;
       try {
-        res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        res = await fetch(`${baseUrl.replace(/\/+$/, "")}/${responses ? "responses" : "chat/completions"}`, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(body),
@@ -251,11 +259,30 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       } catch {
         json = { unparsable: text.slice(0, 20000) };
       }
+      if (responses) {
+        try { parseResponsesOutput(json); }
+        catch (error) {
+          // Nonterminal or unproven HTTP 200 answers may still be running/billed. A transport
+          // timeout uses the same unknown receipt path. Terminal unusable answers are saved below
+          // with usage and provider identity, then rejected by the common business parsing step.
+          if (error instanceof ResponsesOutputError && error.unknown) throw error;
+        }
+      }
       const finishReason = (json.choices as Array<{ finish_reason?: string }> | undefined)?.[0]?.finish_reason;
       if (finishReason === "content_filter" || finishReason === "sensitive") {
         throw new ProviderRejectedError(`${spec.service} finish_reason=${finishReason}: content_filter`, 200, false, false);
       }
-      const usage = (json.usage as Record<string, unknown> | undefined) ?? null;
+      const nativeUsage = (json.usage && typeof json.usage === "object" && !Array.isArray(json.usage)
+        ? json.usage : null) as Record<string, unknown> | null;
+      // Keep Responses usage intact; aliases let the existing token accounting read both protocols.
+      // A missing cache count stays missing, including when the whole usage object is absent.
+      const usage = responses && nativeUsage ? { ...nativeUsage,
+        ...(typeof nativeUsage.input_tokens === "number" && Number.isSafeInteger(nativeUsage.input_tokens) && nativeUsage.input_tokens >= 0
+          ? { prompt_tokens: nativeUsage.input_tokens } : {}),
+        ...(typeof nativeUsage.output_tokens === "number" && Number.isSafeInteger(nativeUsage.output_tokens) && nativeUsage.output_tokens >= 0
+          ? { completion_tokens: nativeUsage.output_tokens } : {}),
+        ...(nativeUsage.input_tokens_details && typeof nativeUsage.input_tokens_details === "object"
+          ? { prompt_tokens_details: nativeUsage.input_tokens_details } : {}) } : nativeUsage;
       return {
         response: { ...json, _latencyMs: Math.round(performance.now() - started) },
         requestId: (json.id as string | undefined) ?? res.headers.get("x-request-id"),
@@ -272,7 +299,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   } catch (error) {
     // Unusable output: record it and let a later attempt pay for a fresh answer. A reasoning model that
     // reasoned up to the output limit leaves an empty or cut-off answer; say so, and where to give it room.
-    const detail = (receipt.response as { choices?: Array<{ finish_reason?: string }> }).choices?.[0]?.finish_reason === "length"
+    const detail = responses ? error instanceof ResponsesOutputError ? error.message : "Responses output does not match the task schema or text format"
+      : (receipt.response as { choices?: Array<{ finish_reason?: string }> }).choices?.[0]?.finish_reason === "length"
       ? `output token limit reached (finish_reason=length): a reasoning model may have spent it reasoning; give it room with ${spec.key === "default" ? "LLM_REASONING_TOKENS" : `reasoningTokens on preset ${spec.key}`}. ${String(error)}`
       : String(error);
     await rejectReceivedResponse(receipt.receiptId, `unusable output: ${detail.slice(0, 500)}`);

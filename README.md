@@ -75,6 +75,8 @@ V2 的已有摘要与分数不是新站原始正文或新站精选结果。桥�
 
 ## 验证与文档
 
+CoreScope 可选接入火山 API Gateway 的非流式 Responses 模型，沿用本站回执、预算开关和发布规则；新增预设不自动切换当前模型。V2 `vendor_a` 配置与私有密钥的安全复用、按步骤选择及验收说明见 [火山 Responses 接入](docs/CORESCOPE_VOLCENGINE_RESPONSES.md)。
+
 2026-11-29 修正 Bird 抓新与历史分页的独立时钟及同一 worker 串行调度，补齐 AI 经营预筛边界，并接入五个公开 RSS；配置应用与真实验收见[本次修复记录](docs/CORESCOPE_FRESHNESS_REPAIR_20261129.md)。
 
 2026-11-26 系统修复补齐结构化证据合同，纠正空日报与通知送达状态，恢复八个原站列表入口，并支持唯一 worker 的本机日常备份。部署验收、逐源结果和保留的上游限制见[本次修复记录](docs/CORESCOPE_SYSTEM_REPAIR_20261126.md)。

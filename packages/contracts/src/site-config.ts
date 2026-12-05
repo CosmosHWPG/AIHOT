@@ -4,6 +4,10 @@ export interface ModelPreset {
   model: string;
   baseUrlEnv: string;
   apiKeyEnv: string;
+  /** Wire protocol; existing presets keep Chat Completions when omitted. */
+  protocol?: "chat-completions" | "responses";
+  /** Provider-specific buffered request timeout, including steps with a shorter default. */
+  timeoutMs?: number;
   /** Extra request fields, e.g. switching reasoning off for short structured tasks. */
   extra?: Record<string, unknown>;
   /** Output tokens added to every call's own limit for a reasoning model, which reasons before it answers. */
