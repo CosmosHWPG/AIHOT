@@ -45,6 +45,8 @@ node --env-file=.env scripts/corescope-operations.ts verify-models --model=volce
 
 Responses 使用 `input` 的 system/user 消息和 `max_output_tokens`；JSON 任务发 `text.format.type=json_object`，文本任务保留原文本解析合同。只有 `status=completed`、终态一致、助手消息完成且存在有效 `output_text`，随后通过本站 JSON/业务字段校验，才算可用回答；HTTP 200 不能单独证明成功，不从 Chat Completions 的 `choices` 取答案。
 
+本路由沿用该网关已经验证的参数集合，未携带原 Chat 请求的 `temperature` 或 OpenRouter `extra` 扩展；采样使用网关默认值。未启用工具调用、背景任务或流式处理。
+
 每一步保持自己的输出额度。评分初始上限为 4096，其他步骤沿用原有额度；V2 档案中的 131072 是其输出参数，不作为本站统一输出额度或已确认的输入/上下文上限。输入仍由 CoreScope 各步骤的材料合同决定，发布规则不变。
 
 `prompt_cache_key` 按本站业务、模型、用途、提示词版本和系统前缀稳定生成；不使用 `user_id`，也不把文章 ID 或不断变化的正文放进缓存分组键。相同前缀有机会利用供应商缓存，但缓存分组键不等同本站回执防重。缓存命中以原始 `usage.input_tokens_details.cached_tokens` 为准；缺失保留未知，不补记为 0，不承诺与 V2 跨系统共享缓存。
@@ -63,4 +65,12 @@ CoreScope 三项私有配置已从指定 V2 `vendor_a` 导入，其他 `.env` �
 
 最终类型检查、后端全套 **1695/1695**、前端 **78/78** 和构建通过。首轮全套因测试 shell 未将便携 Node/PostgreSQL/OpenSSL 放进 PATH，导致备份工具缺失、旧 Node 提前拒绝及 TLS 夹具无法启动；另发现环境变量检查遗漏 `site/` 模型配置，已让检查覆盖真实站点配置，未添加变量豁免。修正测试入口后全套无失败或跳过，未为环境问题改动正式启停或备份逻辑。独立 5551 测试集群已正常停止，原有测试库与附件数据保留。
 
-正式部署结果另在本节收口；协议检查与受控小任务通过不代表新模型已经完成真实新闻的质量校准。
+最终应用 `610d40f` 于 2026-12-05 **21:44:39（北京时间）** 在正式 CoreScope Windows System 托管下 ready，当前 release 为 `corescope-volcengine-20261205-610d40f`。原有重启后的登录恢复修正随版本保留，未修改启动、备份或数据库结构。补齐了后台恢复状态：这条路由首次出现 unknown 时即标记需要人工核对，避免提示仍会在 30 分钟后自动重发。补充后再跑全套后端 **1695/1695**、类型检查通过；前端代码未变，已通过的 **78/78** 与构建结果继续有效。
+
+正式站点 smoke **32/32** 通过。实际管理员 API 返回新模型选项，12 个处理能力全部仍为 `default`；验证会话已退出，公开及管理员载荷未输出部署密钥。两条真实检查回执再次核查仍 completed、attempts=1、live_attempts=1；部署后验证复用既有回答，没有再购买答案。
+
+截至 **21:45:32** 的最终安全快照，753 个来源配置指纹、模型选择、全部预算、领域/发布/热度保护文件与接入前相同。私有 `.env` 只增加三个 VOLCENGINE 键及有意更新运行 release；当前默认 OpenRouter 模型和向量模型保持。V2 引用的四个配置/适配器文件哈希相同，8775 监听 PID 保持 24272。本任务没有改写或启停 V2/BirdClaw；另观察到 BirdClaw 的 3001 监听 PID 从 16892 变为 2976，原因/操作者未核对，按独立外部变更记录，未恢复或干预其状态。
+
+安全快照和线上结果在正式项目 `.data/qa/volcengine-responses-20261205/`，隔离回归及只读接入前快照在工作树同名私有目录，不提交密钥、原始回答、正文或数据库。协议及固定小任务已验收；这不代表新模型已经完成真实新闻的质量校准或已接管日常流量。
+
+协议参考：[OpenAI Responses 创建接口](https://developers.openai.com/api/reference/resources/responses/methods/create)。网关实际支持范围以指定 V2 适配器和本次真实响应为准。
