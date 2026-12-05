@@ -12,6 +12,8 @@ export interface ModelPreset {
   extra?: Record<string, unknown>;
   /** Output tokens added to every call's own limit for a reasoning model, which reasons before it answers. */
   reasoningTokens?: number;
+  /** Minimum output allowance when reasoning and the task answer share the same provider limit. */
+  outputTokenFloor?: number;
   jsonMode: boolean;
   vision?: boolean;
   /** Capability → primary model for which this preset is an evaluated backup. */

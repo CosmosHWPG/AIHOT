@@ -11,7 +11,7 @@ export const PRESETS: Record<string, ModelPreset> = {
   "volcengine-deepseek-v4.1-flash": {
     service: "llm", get model() { return process.env.VOLCENGINE_MODEL || "volcengine/deepseek-v4.1-flash"; },
     baseUrlEnv: "VOLCENGINE_BASE_URL", apiKeyEnv: "VOLCENGINE_API_KEY", protocol: "responses",
-    timeoutMs: 300_000, jsonMode: true, vision: false,
+    timeoutMs: 300_000, outputTokenFloor: 16_384, jsonMode: true, vision: false,
     scoreCall: { temperature: 0.2, maxTokens: 4096, timeoutMs: 300_000 },
   },
   // GLM 5.3 Flash always reasons; the lowest effort keeps short structured tasks fast.

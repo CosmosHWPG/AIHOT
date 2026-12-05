@@ -117,10 +117,11 @@ function isConnectFailure(error: unknown): boolean {
   return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"].includes(code ?? "");
 }
 
-function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec) {
+function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec, applyFloor = true) {
   const temperature = opts.temperature ?? 0.2;
   // Never below 512: a smaller cap cut short structured answers down to an empty response (production, 2026-06-19).
-  const maxTokens = Math.max(opts.maxTokens ?? 1500, 512) + (spec.reasoningTokens ?? 0);
+  const requestedTokens = Math.max(opts.maxTokens ?? 1500, 512) + (spec.reasoningTokens ?? 0);
+  const maxTokens = applyFloor ? Math.max(requestedTokens, spec.outputTokenFloor ?? 0) : requestedTokens;
   const userText = typeof opts.user === "string" ? opts.user : JSON.stringify(opts.user);
   const responses = spec.protocol === "responses";
   const wire = responses ? { protocol: "responses", format: spec.jsonMode && opts.json !== false ? "json_object" : "text",
@@ -187,30 +188,36 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     const content = responses ? parseResponsesOutput(response) : saved?.choices?.[0]?.message?.content ?? "";
     return { data: opts.schema.parse(opts.parse ? opts.parse(content) : extractJson(content)), usage: saved?.usage ?? null };
   };
-  if (opts.reusePreviousMaxTokens !== undefined) {
-    const { request: previous, maxTokens: previousTokens } = requestFor({ ...opts, maxTokens: opts.reusePreviousMaxTokens }, spec);
-    if (previousTokens !== maxTokens) {
-      // Full identity, including independent score tag, must match. Subject alone is never enough.
-      const previousKey = logicalKeyFor(previous);
-      const currentKey = logicalKeyFor(request);
-      const generations = await sql<{ id: number; logical_key: string; status: string; response: unknown }[]>`
-        SELECT id, logical_key, status, response FROM receipts WHERE logical_key IN (${previousKey}, ${currentKey})
-          AND service = ${spec.service} AND model = ${spec.model} AND purpose = ${opts.purpose} AND subject = ${opts.subject}`;
-      // A late successful old client cannot hide an unresolved request under the current identity.
-      for (const generation of generations) {
-        if (generation.status === "pending") throw new ReceiptBusyError(`Receipt ${generation.id} is in flight`);
-        if (generation.status === "unknown") throw new ReceiptUnknownError(generation.id, `Receipt ${generation.id} has an unknown outcome; generation changes cannot re-send it`);
-      }
-      const saved = generations.find((generation) => generation.logical_key === previousKey);
-      if (saved) {
-        request.requestSummary = { ...request.requestSummary, previousReceiptId: saved.id, previousMaxTokens: previousTokens };
-        if (saved.status === "received" || saved.status === "completed") {
-          try {
-            const valid = parse(saved.response);
-            return { ...valid, receiptId: saved.id, reused: true, model: spec.key };
-          } catch {
-            // Preserve the old evidence; only a new, separately metered identity may replace unusable output.
-          }
+  const currentKey = logicalKeyFor(request);
+  const previous = new Map<string, ReturnType<typeof requestFor<S>>>();
+  // An output floor changes the request identity. Reconstruct the old step allowance without the
+  // floor; applying it here would hide a usable or unresolved earlier answer behind the new key.
+  for (const generation of [requestFor(opts, spec, false),
+    ...(opts.reusePreviousMaxTokens === undefined ? [] : [requestFor({ ...opts, maxTokens: opts.reusePreviousMaxTokens }, spec, false)])]) {
+    const key = logicalKeyFor(generation.request);
+    if (key !== currentKey) previous.set(key, generation);
+  }
+  if (previous.size) {
+    // Full identity, including independent score tag, must match. Subject alone is never enough.
+    const keys = [...previous.keys(), currentKey];
+    const generations = await sql<{ id: number; logical_key: string; status: string; response: unknown }[]>`
+      SELECT id, logical_key, status, response FROM receipts WHERE logical_key = ANY(${keys}::text[])
+        AND service = ${spec.service} AND model = ${spec.model} AND purpose = ${opts.purpose} AND subject = ${opts.subject}`;
+    // A usable old answer must not hide a pending/unknown request at any applicable allowance.
+    for (const generation of generations) {
+      if (generation.status === "pending") throw new ReceiptBusyError(`Receipt ${generation.id} is in flight`);
+      if (generation.status === "unknown") throw new ReceiptUnknownError(generation.id, `Receipt ${generation.id} has an unknown outcome; generation changes cannot re-send it`);
+    }
+    for (const [key, generation] of previous) {
+      const saved = generations.find(row => row.logical_key === key);
+      if (!saved) continue;
+      request.requestSummary = { ...request.requestSummary, previousReceiptId: saved.id, previousMaxTokens: generation.maxTokens };
+      if (saved.status === "received" || saved.status === "completed") {
+        try {
+          const valid = parse(saved.response);
+          return { ...valid, receiptId: saved.id, reused: true, model: spec.key };
+        } catch {
+          // Preserve the old evidence; only a new, separately metered identity may replace unusable output.
         }
       }
     }

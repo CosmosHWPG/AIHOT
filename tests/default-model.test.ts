@@ -12,7 +12,7 @@ import { analyzeArticle } from "@aihot/backend/editorial/analyze";
 import { CAPABILITIES, type Capability } from "@aihot/backend/editorial/models";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { chatJson, MODELS, type ChatJsonOptions } from "@aihot/backend/providers/llm";
-import { BudgetExceededError, ModelUnavailableError, ProviderRejectedError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+import { BudgetExceededError, completeReceipt, ModelOutputError, ModelUnavailableError, ProviderRejectedError, ReceiptBusyError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 
 // Nothing chosen per step: every capability falls back to the `default` model (a step the site
@@ -151,7 +151,7 @@ test("a Responses model sends native JSON and plain-text requests, reads final o
   assert.equal(sent.body.model, "volcengine/deepseek-v4.1-flash");
   assert.equal(sent.body.stream, false);
   assert.equal(sent.body.store, false);
-  assert.equal(sent.body.max_output_tokens, 2048);
+  assert.equal(sent.body.max_output_tokens, 16384, "the reviewed Responses route leaves room for reasoning and the final answer");
   assert.deepEqual(sent.body.text, { format: { type: "json_object" } });
   assert.deepEqual(sent.body.input.map((part: { role: string }) => part.role), ["system", "user"]);
   for (const field of ["messages", "max_tokens", "response_format", "user_id", "temperature"]) assert.ok(!(field in sent.body), `Responses cannot send ${field}`);
@@ -189,6 +189,119 @@ test("Responses cache identity groups the same task and stable prefix while pres
     await askResponse("cache-model");
     assert.notEqual(responseRequests.at(-1)!.body.prompt_cache_key, first);
   } finally { spec.model = original; }
+});
+
+test("raising the Responses output allowance reuses a valid earlier answer without a second paid request", async () => {
+  const spec = MODELS[RESPONSES_MODEL]!;
+  const floor = spec.outputTokenFloor;
+  responseAnswer = () => completedResponse();
+  try {
+    for (const state of ["received", "completed"] as const) {
+      delete spec.outputTokenFloor;
+      const start = responses.hits();
+      const old = await askResponse(`floor-valid-${state}`, { maxTokens: 512 });
+      assert.equal(responseRequests.at(-1)!.body.max_output_tokens, 512);
+      if (state === "completed") await completeReceipt(sql, old.receiptId);
+      spec.outputTokenFloor = floor;
+      const reused = await askResponse(`floor-valid-${state}`, { maxTokens: 512 });
+      assert.equal(reused.receiptId, old.receiptId);
+      assert.equal(reused.reused, true);
+      assert.deepEqual(reused.data, old.data);
+      assert.equal(responses.hits() - start, 1, "a larger allowance cannot buy the same usable answer again");
+      const [stored] = await sql`SELECT status,attempts FROM receipts WHERE id=${old.receiptId}`;
+      assert.deepEqual({ ...stored }, { status: state, attempts: 1 });
+    }
+  } finally {
+    if (floor === undefined) delete spec.outputTokenFloor; else spec.outputTokenFloor = floor;
+  }
+});
+
+test("a truncated small Responses answer gets a separate larger allowance while retaining its failed receipt", async () => {
+  const spec = MODELS[RESPONSES_MODEL]!;
+  const floor = spec.outputTokenFloor;
+  responseAnswer = () => responseRequests.at(-1)!.body.max_output_tokens < 16384
+    ? { ...completedResponse(), status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }
+    : completedResponse();
+  const start = responses.hits();
+  try {
+    delete spec.outputTokenFloor;
+    await assert.rejects(askResponse("floor-truncated", { maxTokens: 512 }), ModelOutputError);
+    const [old] = await sql`SELECT id,status,attempts,request->>'maxTokens' AS max_tokens,response FROM receipts WHERE subject=${`${T}:floor-truncated`}`;
+    assert.equal(old!.status, "failed");
+    assert.equal(old!.attempts, 1);
+    assert.equal(old!.max_tokens, "512");
+    spec.outputTokenFloor = floor;
+    const result = await askResponse("floor-truncated", { maxTokens: 512 });
+    assert.notEqual(result.receiptId, old!.id);
+    assert.equal(result.reused, false);
+    assert.equal(responseRequests.at(-1)!.body.max_output_tokens, 16384);
+    const [unchanged] = await sql`SELECT id,status,attempts,request->>'maxTokens' AS max_tokens,response FROM receipts WHERE id=${old!.id}`;
+    assert.deepEqual({ ...unchanged }, { ...old }, "the old failure remains its original one-attempt evidence");
+    const [newReceipt] = await sql`SELECT status,attempts FROM receipts WHERE id=${result.receiptId}`;
+    assert.deepEqual({ ...newReceipt }, { status: "received", attempts: 1 });
+    const again = await askResponse("floor-truncated", { maxTokens: 512 });
+    assert.equal(again.receiptId, result.receiptId);
+    assert.equal(again.reused, true);
+    assert.equal(responses.hits() - start, 2, "the new successful generation is reused on the next attempt");
+  } finally {
+    if (floor === undefined) delete spec.outputTokenFloor; else spec.outputTokenFloor = floor;
+    responseAnswer = () => completedResponse();
+  }
+});
+
+test("raising the Responses output allowance cannot resend an earlier call that is still pending", async () => {
+  const spec = MODELS[RESPONSES_MODEL]!;
+  const floor = spec.outputTokenFloor;
+  const entered = gate(), release = gate();
+  responseAnswer = async () => { entered.open(); await release.promise; return completedResponse(); };
+  delete spec.outputTokenFloor;
+  const start = responses.hits();
+  const active = askResponse("floor-pending", { maxTokens: 512 });
+  try {
+    await entered.promise;
+    spec.outputTokenFloor = floor;
+    await assert.rejects(askResponse("floor-pending", { maxTokens: 512 }), ReceiptBusyError);
+    assert.equal(responses.hits() - start, 1);
+    const [receipt] = await sql`SELECT status,attempts FROM receipts WHERE subject=${`${T}:floor-pending`}`;
+    assert.deepEqual({ ...receipt }, { status: "pending", attempts: 1 });
+  } finally {
+    release.open();
+    try { await active; }
+    finally {
+      if (floor === undefined) delete spec.outputTokenFloor; else spec.outputTokenFloor = floor;
+      responseAnswer = () => completedResponse();
+    }
+  }
+});
+
+test("raising the Responses output allowance cannot resend an earlier unknown result", async () => {
+  const spec = MODELS[RESPONSES_MODEL]!;
+  const floor = spec.outputTokenFloor;
+  responseAnswer = () => ({ ...completedResponse(), status: "in_progress" });
+  const start = responses.hits();
+  try {
+    delete spec.outputTokenFloor;
+    await assert.rejects(askResponse("floor-unknown", { maxTokens: 512 }), ReceiptUnknownError);
+    const [old] = await sql`SELECT id,status,attempts FROM receipts WHERE subject=${`${T}:floor-unknown`}`;
+    spec.outputTokenFloor = floor;
+    await assert.rejects(askResponse("floor-unknown", { maxTokens: 512 }), ReceiptUnknownError);
+    const rows = await sql`SELECT id,status,attempts FROM receipts WHERE subject=${`${T}:floor-unknown`}`;
+    assert.equal(rows.length, 1);
+    assert.deepEqual({ ...rows[0] }, { ...old });
+    assert.equal(responses.hits() - start, 1, "an unproven prior result cannot be hidden by a new output allowance");
+  } finally {
+    if (floor === undefined) delete spec.outputTokenFloor; else spec.outputTokenFloor = floor;
+    responseAnswer = () => completedResponse();
+  }
+});
+
+test("a Responses task requesting more output than the floor keeps its own larger allowance", async () => {
+  responseAnswer = () => completedResponse();
+  const result = await askResponse("floor-higher-request", { maxTokens: 20000 });
+  assert.equal(result.reused, false);
+  assert.equal(responseRequests.at(-1)!.body.max_output_tokens, 20000);
+  const [receipt] = await sql`SELECT request FROM receipts WHERE id=${result.receiptId}`;
+  assert.equal(receipt!.request.maxTokens, 20000);
 });
 
 test("Responses answer reuse distinguishes output formats and endpoints for otherwise identical tasks", async () => {
